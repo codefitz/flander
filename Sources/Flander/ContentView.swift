@@ -59,6 +59,14 @@ struct ContentView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("File Guide").font(.headline)
                         Text("Hover over a name to see what a recognised item does and what removing it could change.")
+                        ForEach([FileGuide.Indicator.reproducible, .settings, .personal, .critical], id: \.self) { indicator in
+                            HStack {
+                                Circle().fill(indicator.color).frame(width: 8, height: 8)
+                                Text(indicator.explanation)
+                            }
+                        }
+                        Text("Folders show the highest priority found inside, including hidden files. Unidentified files have no dot. Always review the contents before deleting a folder.")
+                            .font(.caption)
                         if model.guide.apps.isEmpty {
                             Text("Built-in explanations work offline. Optionally download extra hidden file associations from GitHub. No filenames are sent. Only mappings and the licence are kept.")
                             downloadButton
@@ -193,6 +201,12 @@ struct ContentView: View {
                         Image(systemName: "lock.fill").foregroundStyle(.secondary)
                             .frame(width: 16).help("Protected or outside a cleanup location")
                     }
+                    Circle()
+                        .fill(item.indicator.color)
+                        .frame(width: 8, height: 8)
+                        .accessibilityHidden(item.indicator == .unknown)
+                        .accessibilityLabel(item.indicatorLabel)
+                        .help(item.indicator == .unknown ? "" : item.indicatorLabel)
                     Group {
                         if item.kind == .folder {
                             Button { model.browse(item.url) } label: {
@@ -551,5 +565,25 @@ private struct CleanupPlanView: View {
         }
         .padding(22)
         .frame(minWidth: 680, minHeight: 480)
+    }
+}
+
+private extension CleanupCandidate {
+    var indicatorLabel: String {
+        kind == .folder
+            ? "Highest priority among identified files: " + indicator.explanation + ". Other files may be unidentified."
+            : indicator.explanation
+    }
+}
+
+private extension FileGuide.Indicator {
+    var color: Color {
+        switch self {
+        case .unknown: .clear
+        case .reproducible: .green
+        case .settings: .yellow
+        case .personal: .blue
+        case .critical: .red
+        }
     }
 }

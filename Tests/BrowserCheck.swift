@@ -24,7 +24,12 @@ struct BrowserCheck {
 
         model.browse(root)
         let initial = try await displayedSize()
-        precondition(initial == 0)
+        precondition(initial == 0 && model.entries[0].indicator == .unknown)
+        let home = manager.homeDirectoryForCurrentUser
+        precondition(FileGuide.indicator(for: home.appending(path: ".bash_history")) == .settings)
+        precondition(FileGuide.indicator(for: home.appending(path: ".aws/credentials")) == .critical)
+        precondition(FileGuide.indicator(for: child.appending(path: "unknown.tmp")) == .unknown)
+        try Data().write(to: child.appending(path: ".DS_Store"))
         model.sizeFilter = .nonzero
         precondition(model.entries.isEmpty)
         model.sizeFilter = .all
@@ -37,7 +42,23 @@ struct BrowserCheck {
         precondition(revisited == initial, "Going up recalculated a scanned folder")
         model.refreshBrowser()
         let refreshed = try await displayedSize()
-        precondition(refreshed > initial)
+        precondition(refreshed > initial && model.entries[0].indicator == .reproducible)
+        let examples: [(String, FileGuide.Indicator)] = [
+            ("options.ini", .settings), ("letter.DOCX", .personal), ("Demo.app/Contents/Info.plist", .critical)
+        ]
+        for (name, expected) in examples {
+            let example = child.appending(path: name)
+            try manager.createDirectory(at: example.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: example)
+            model.refreshBrowser()
+            _ = try await displayedSize()
+            precondition(model.entries[0].indicator == expected)
+            model.browse(parent)
+            _ = try await displayedSize()
+            precondition(model.entries[0].indicator == expected)
+            model.browse(root)
+            _ = try await displayedSize()
+        }
         let file = root.appending(path: "Alpha")
         try Data().write(to: file)
         try manager.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1000)], ofItemAtPath: file.path)

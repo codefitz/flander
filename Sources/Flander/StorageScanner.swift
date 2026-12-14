@@ -218,6 +218,7 @@ struct StorageScanner {
                 modified: values.contentModificationDate, kind: folder ? .folder : .file,
                 risk: allowed ? .review : .protected, recommendation: "", evidence: "",
                 selectable: allowed && values.contentModificationDate != nil)
+            if !folder { item.indicator = FileGuide.indicator(for: url) }
             item.hidden = values.isHidden == true || url.lastPathComponent.hasPrefix(".")
             item.systemItem = system
             return item
@@ -303,23 +304,33 @@ struct StorageScanner {
 
 // One snapshot per scan. Only completed directories survive interrupted navigation.
 actor FolderSizes {
-    private var totals: [String: Int64] = [:]
+    struct Summary {
+        var size: Int64 = 0
+        var indicator = FileGuide.Indicator.unknown
+    }
 
-    func size(of folder: URL) throws -> Int64 {
+    private var totals: [String: Summary] = [:]
+
+    func summary(of folder: URL) throws -> Summary {
         try Task.checkCancellation()
         if let total = totals[folder.path] { return total }
 
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey,
                                          .totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
         let children = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))
-        var total: Int64 = 0
+        var total = Summary()
         for child in children ?? [] {
             try Task.checkCancellation()
             guard let values = try? child.resourceValues(forKeys: keys), values.isSymbolicLink != true else { continue }
             if values.isDirectory == true {
-                total += try size(of: child)
+                let nested = try summary(of: child)
+                total.size += nested.size
+                total.indicator = max(total.indicator, nested.indicator)
             } else if values.isRegularFile == true {
-                total += Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
+                if total.indicator != .critical {
+                    total.indicator = max(total.indicator, FileGuide.indicator(for: child))
+                }
+                total.size += Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
             }
         }
         totals[folder.path] = total
@@ -329,8 +340,9 @@ actor FolderSizes {
     func applyCachedSizes(to rows: [CleanupCandidate]) -> [CleanupCandidate] {
         var result = rows
         for index in result.indices where result[index].awaitingSize {
-            if let size = totals[result[index].url.path] {
-                result[index].size = size
+            if let summary = totals[result[index].url.path] {
+                result[index].size = summary.size
+                result[index].indicator = summary.indicator
                 result[index].awaitingSize = false
             }
         }

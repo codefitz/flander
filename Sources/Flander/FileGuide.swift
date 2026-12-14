@@ -5,12 +5,56 @@ struct FileGuide: Codable, Sendable {
     let apps: [String: String]
     let licence: String
 
+    enum Indicator: Int, Comparable, Sendable {
+        case unknown, reproducible, settings, personal, critical
+
+        static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+
+        var explanation: String {
+            switch self {
+            case .unknown: "Unidentified"
+            case .reproducible: "Reproducible — can be recreated"
+            case .settings: "Settings or history — removal may affect functionality"
+            case .personal: "Personal file — may contain important information"
+            case .critical: "Critical — do not delete"
+            }
+        }
+    }
+
+    private static let homePrefix = FileManager.default.homeDirectoryForCurrentUser.path + "/"
+    private static let personalTypes: Set<String> = [
+        "doc", "docx", "docm", "odt", "pages", "rtf", "pdf", "txt", "xlsx", "xls",
+        "numbers", "ppt", "pptx", "key", "jpg", "jpeg", "heic", "png", "mov", "mp4"
+    ]
+
+    static func indicator(for url: URL) -> Indicator {
+        let path = url.path
+        if path.contains(".app/Contents/") || path.hasPrefix("/System/") {
+            return .critical
+        }
+        if path.hasPrefix(homePrefix) {
+            let relative = String(path.dropFirst(homePrefix.count))
+            switch relative {
+            case ".aws/credentials", ".pgpass", ".npmrc", ".ssh/authorized_keys",
+                 ".ssh/id_rsa", ".ssh/id_ed25519", ".ssh/id_ecdsa":
+                return .critical
+            default:
+                if files[relative] != nil { return .settings }
+            }
+        }
+        if url.lastPathComponent == ".DS_Store" { return .reproducible }
+        let ext = url.pathExtension.lowercased()
+        if personalTypes.contains(ext) { return .personal }
+        if ["conf", "ini", "cfg"].contains(ext) { return .settings }
+        return .unknown
+    }
+
     func tooltip(_ url: URL, folder: Bool) -> String? {
         let name = url.lastPathComponent
         if !folder && name == ".DS_Store" {
             return "Finder stores this folder’s view settings and icon positions.\nIf removed: Finder may reset the layout and create a new file."
         }
-        let home = FileManager.default.homeDirectoryForCurrentUser.path + "/"
+        let home = Self.homePrefix
         guard url.path.hasPrefix(home) else { return nil }
         let path = String(url.path.dropFirst(home.count))
         if let entry = (folder ? Self.folders : Self.files)[path] {

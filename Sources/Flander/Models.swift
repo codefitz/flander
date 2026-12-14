@@ -41,6 +41,7 @@ struct CleanupCandidate: Identifiable, Hashable, Sendable {
     let url: URL
     var size: Int64
     var awaitingSize = false
+    var indicator = FileGuide.Indicator.unknown
     var hidden = false
     var systemItem = false
     var fileType: String {

@@ -1,6 +1,17 @@
 # Flander file identification and cleanup plan
 
-Proposed work, 14 December 2026. Only the existing File Guide and scanner rules are implemented. The order below prioritises evidence that changes a cleanup decision.
+Proposed work, 14 December 2026. The browser now shows File Guide indicators alongside the existing scanner rules. The order below prioritises evidence that changes a cleanup decision.
+
+## Browser indicators (implemented)
+
+Hover over a dot for its meaning or open File Guide for the legend. Priority rises from green to red.
+
+- Green covers reproducible Finder metadata (`.DS_Store`). Finder can recreate the file, though custom layouts may reset. A temporary extension or cache folder alone is insufficient.
+- Yellow covers recognised home settings and history, plus common configuration extensions.
+- Blue flags potentially personal documents and media by extension.
+- Red flags known credential and access files, app bundle contents and files under `/System`.
+
+Folder measurement caches the highest priority among identified descendants, including hidden files. Empty and unidentified trees have no dot. Refresh to rescan. These are name and path rules, so unreadable or unfamiliar files may be missed. Indicators do not change cleanup permissions or selection.
 
 ## What the user should see
 

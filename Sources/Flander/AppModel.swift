@@ -162,7 +162,9 @@ final class AppModel: ObservableObject {
                     var lastUpdate = ContinuousClock.now
                     for index in rows.indices where rows[index].awaitingSize {
                         try Task.checkCancellation()
-                        rows[index].size = try await sizes.size(of: rows[index].url)
+                        let summary = try await sizes.summary(of: rows[index].url)
+                        rows[index].size = summary.size
+                        rows[index].indicator = summary.indicator
                         rows[index].awaitingSize = false
                         if lastUpdate.duration(to: .now) >= .milliseconds(250) {
                             await self?.display(rows, measuring: true)
