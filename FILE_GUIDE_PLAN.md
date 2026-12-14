@@ -1,0 +1,85 @@
+# Flander file identification and cleanup plan
+
+Proposed work, 14 December 2026. Only the existing File Guide and scanner rules are implemented. The order below prioritises evidence that changes a cleanup decision.
+
+## What the user should see
+
+Hover shows purpose, what could be lost, and the recommended action. An expandable “Why?” section in the browser and cleanup review shows each source, its limitations and the last check. Keep the existing Owner field for the filesystem account. Give separate labels to the software that created, downloaded, stores, currently uses or opens the file. Omit empty fields and explain missing checks when they matter.
+
+For example, a PDF might say “Created with Word · Downloaded by Safari · Opens in Preview”. The recommendation stays Review because deleting it may lose the only copy. For ~/.psql_history, explain that psql saves command history there and removal loses saved history without deleting databases. A same-named file elsewhere gets no such promise.
+
+## Phase 1 — connect purpose to risk
+
+### 1. Known names and paths
+
+- Refactor FileGuide.tooltip into a lookup returning purpose, removal effect, source and expected item kind. Render that result in ContentView and reuse it in StorageScanner. Never infer a decision by parsing tooltip prose.
+- Match exact home-relative paths and file/folder kinds first. Keep the optional XDG Ninja import for associations. Treat suffix guesses as tentative. Ignore ambiguous matches and never translate upstream relocation advice into deletion advice.
+- Expand reviewed rules first for credentials, shell profiles, local databases, mail, photos, backups, developer caches and package stores. Distinguish a tool’s disposable subfolder from a mixed parent such as ~/.gradle. Document how to regenerate each low-risk entry and what requires a network connection.
+- Test offline and with the catalogue installed. Cover renamed copies, wrong kinds, external volumes, hidden descendants and same names in unrelated directories.
+
+### 2. Application containers and installed apps
+
+- Build a local bundle ID to display name lookup once per scan, using native workspace lookups and installed app metadata. Resolve lazily and cache misses for that scan. Include user applications and account for apps on external drives.
+- Match complete path components under Library/Containers, Group Containers, Caches, Preferences and Application Support. Use exact IDs where possible and reviewed aliases for vendor folders. Label shared containers as shared. Show which parent supplied an association.
+- Identify the role of the subfolder independently. A browser’s cache and its profile need different advice. Mark “App not found” as a possible leftover only. Consider command-line tools, helpers, shared suites and disconnected volumes before suggesting review.
+- Test two apps sharing a container, an uninstalled app with retained documents, similar ID prefixes and a cache inside a protected location.
+
+## Phase 2 — check current use before removal
+
+### 3. Open file handles
+
+- Prototype a single background /usr/sbin/lsof snapshot for a requested inspection or cleanup batch. Use machine-readable fields, match device and inode where available, and check descendants using path boundaries. Avoid one subprocess per row. Set a timeout, handle cancellation and require no elevated permissions.
+- Show detected process names and check time. Distinguish active use, no observed handles, incomplete visibility and unavailable results. Closed files may still be required. Never use a negative result to lower risk.
+- Run at review and refresh immediately before applying the selection. If an item or descendant is open, skip that item and offer “Close app and recheck”. If visibility is incomplete, flag Review and require a fresh decision before proceeding. Keep the final identity checks in CleanupCandidate.remove. A process could still open a file after the check.
+- Test an open temporary file, an open child of a selected folder, release and retry, a similarly named sibling, timeout, denied access and a file replaced after review. Exercise both Trash and permanent deletion.
+
+## Phase 3 — explain document origins
+
+### 4. Spotlight metadata
+
+- On inspection, request kMDItemCreator and content type through MDItem. Use the creator as document provenance. Keep authors, last editor and downloader distinct. Avoid displaying personal author names.
+- Handle unindexed volumes, hidden files, stale metadata and missing attributes as unknown. Never trigger indexing. Reuse results for unchanged items within the scan.
+- Check an indexed document with a known creator, an exported PDF, an unindexed file and an item renamed during lookup. Creator alone leaves the item at Review.
+
+### 5. Extended attributes and download provenance
+
+- Read quarantine properties and available download-origin metadata locally. Prefer the agent’s bundle identifier and display name. Show “Downloaded by” only for clear download events and “Received via” for attachments.
+- Display at most a source hostname. Discard credentials, query strings and full URLs. Never visit the source or change quarantine attributes. A known source does not guarantee another copy is available.
+- Test browser downloads, mail attachments, copied files with stripped attributes and malformed values. A downloaded installer may be worth reviewing. Downloaded personal documents retain Review.
+
+## Phase 4 — fill remaining gaps on demand
+
+### 6. Embedded document metadata
+
+- When Spotlight is missing or unclear, offer local inspection of supported files. Start with PDFKit creator/producer fields and ImageIO software tags. Identify export tools separately from original authorship. Defer Office archive inspection until measured gaps justify it.
+- Read only necessary metadata off the main thread. Skip cloud placeholders, inaccessible, encrypted or oversized files. Bound work and avoid rendering, executing content, fetching remote resources or saving private metadata.
+- Test exported and edited images, a PDF with differing creator and producer, malformed input and an offline placeholder. Show conflicting observations separately. Never infer recoverability from metadata.
+
+### 7. Launch Services
+
+- Use NSWorkspace.urlForApplication(toOpen:) on demand without launching anything. Show “Opens with” only in details. Use it to help the user inspect unfamiliar documents before deciding.
+- Test a PDF whose default viewer differs from its creator, a changed default app and an extensionless file with no handler. This signal never changes risk or counts as creator coverage.
+
+## Decision rules shared by browser and dashboard
+
+Apply these in order through the existing CandidateRisk, selectable and cleanup review flow. Do not add a numeric confidence score.
+
+| Evidence | Proposed behaviour |
+| --- | --- |
+| Existing lock, protected descendant, failed identity check or newly identified critical credential store | Block direct removal and explain why. Offer Reveal or app-managed cleanup. |
+| Active use or changed evidence since approval | Skip the affected item and recheck before another decision. |
+| Unknown purpose, conflicting evidence, incomplete inspection, mixed folder, unique work, settings, history, sync or uncertain recovery | Review. State the possible loss and favour Trash where available. |
+| Exact, reviewed regenerable location with expected contents and no overriding concerns | Low risk. Explain rebuild cost and any offline impact. Require explicit selection and confirmation. |
+
+- Audit the scanner’s three existing low-risk cache rules first. Replace blanket claims about contents with verified conditions. A folder name alone cannot establish what is inside.
+- For selected folders, account for hidden and filtered children, packages, inaccessible subtrees and nested protected data. Do not follow symlinks or cross mounts silently. Reuse size enumeration when practical. A parent modification date cannot validate all descendants.
+- Show whether deletion could propagate through sync. Treat backup coverage as unknown unless verified for the item. A local snapshot or a volume included in Time Machine is insufficient. Distinguish allocated bytes from likely space recovered, especially for hard links and snapshots.
+- Default to Trash. If unavailable, report that explicitly and never silently switch to permanent deletion. Keep permanent deletion separately confirmed. Never auto-select based on attribution.
+- In AppModel.review and removeSelection, recompute material risks and ensure changed decisions return to review. Keep protection enforcement in the removal path even if UI state is stale.
+
+## Verification and coverage
+
+1. Establish a baseline with synthetic fixtures and an optional local read-only scan. Count items and allocated bytes separately by purpose known, app associated, removal effect known, low risk, review, protected and incomplete. Report overlaps separately. Avoid double-counting parent folders and their children.
+2. Measure each source’s additional matches, conflicts and cost. Keep path-only browsing responsive. Cancel stale work on navigation and avoid network requests except the existing opt-in catalogue download. Keep aggregate counts local.
+3. Prioritise remaining unknowns by potential space and severity of mistaken removal. Add a reviewed rule and a counterexample for each new low-risk classification. A correct “unknown” is preferable to an unsupported recommendation.
+4. Extend Tests/FileGuideCheck.swift and Tests/BrowserCheck.swift. Run destructive tests only on disposable fixtures. Verify the browser, dashboard, review dialog and final action agree. Release gate: no protected, busy or unknown fixture classified low risk, no bypass through a parent, and no automatic permanent deletion.

@@ -60,3 +60,9 @@ fastlane/report.xml
 fastlane/Preview.html
 fastlane/screenshots/**/*.png
 fastlane/test_output
+
+# Flander local build products
+/.swiftpm-*/
+/Flander.app/
+/Flander-*.zip
+.DS_Store

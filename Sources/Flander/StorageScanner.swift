@@ -1,0 +1,339 @@
+import Foundation
+
+struct StorageScanner {
+    private let fileManager = FileManager.default
+
+    func scan(home: URL) -> ScanReport {
+        var warnings: [String] = []
+        let volumes = scanVolumes(warnings: &warnings)
+        let snapshots = localSnapshots()
+        var candidates: [CleanupCandidate] = []
+
+        candidates += cacheCandidates(home: home)
+        candidates += recordingCandidates(home: home)
+        candidates += installerCandidates(home: home)
+        candidates += virtualMachineCandidates(home: home)
+        candidates += managedModelCandidates(home: home)
+
+        candidates.sort {
+            if $0.risk != $1.risk {
+                return riskRank($0.risk) < riskRank($1.risk)
+            }
+            return $0.size > $1.size
+        }
+
+        if !snapshots.isEmpty {
+            warnings.append(
+                "Local Time Machine snapshots may temporarily retain space after approved files are removed."
+            )
+        }
+
+        return ScanReport(
+            scannedAt: Date(),
+            volumes: volumes,
+            localSnapshots: snapshots,
+            candidates: candidates,
+            warnings: warnings
+        )
+    }
+
+    private func scanVolumes(warnings: inout [String]) -> [VolumeSummary] {
+        let paths = ["/System/Volumes/Data", "/Volumes/Hub"]
+        return paths.compactMap { path in
+            guard fileManager.fileExists(atPath: path) else { return nil }
+            do {
+                let attributes = try fileManager.attributesOfFileSystem(forPath: path)
+                let total = (attributes[.systemSize] as? NSNumber)?.int64Value ?? 0
+                let free = (attributes[.systemFreeSize] as? NSNumber)?.int64Value ?? 0
+                let excluded = path == "/Volumes/Hub" ? timeMachineExclusion(path: path) : nil
+                return VolumeSummary(
+                    name: path == "/System/Volumes/Data" ? "Mac Studio" : "Hub",
+                    path: path,
+                    total: total,
+                    free: free,
+                    excludedFromTimeMachine: excluded
+                )
+            } catch {
+                warnings.append("Could not read capacity for \(path): \(error.localizedDescription)")
+                return nil
+            }
+        }
+    }
+
+    private func cacheCandidates(home: URL) -> [CleanupCandidate] {
+        let relativePaths = [
+            "Library/Caches/pip",
+            "Library/Caches/Homebrew",
+            "Library/Caches/blender-benchmark-launcher"
+        ]
+
+        return relativePaths.compactMap { relativePath in
+            let url = home.appending(path: relativePath)
+            let size = allocatedSize(of: url)
+            guard size >= 100 * 1_024 * 1_024 else { return nil }
+            return CleanupCandidate(
+                url: url,
+                size: size,
+                modified: modificationDate(of: url),
+                kind: .cache,
+                risk: .low,
+                recommendation: "Safe cleanup candidate. The owning tool can download or rebuild it later.",
+                evidence: "Known package or benchmark cache; no source documents are stored here."
+            )
+        }
+    }
+
+    private func recordingCandidates(home: URL) -> [CleanupCandidate] {
+        let roots = [home.appending(path: "Desktop"), home.appending(path: "Movies")]
+        return roots.flatMap { root in
+            immediateFiles(in: root).compactMap { url in
+                guard ["mov", "mp4", "mkv"].contains(url.pathExtension.lowercased()) else { return nil }
+                let size = allocatedSize(of: url)
+                guard size >= 500 * 1_024 * 1_024 else { return nil }
+                return CleanupCandidate(
+                    url: url,
+                    size: size,
+                    modified: modificationDate(of: url),
+                    kind: .recording,
+                    risk: .review,
+                    recommendation: "Consider moving this to the Hub after confirming its backup requirements.",
+                    evidence: "Large standalone video in a user-visible folder; suitable for copy-and-verify relocation."
+                )
+            }
+        }
+    }
+
+    private func installerCandidates(home: URL) -> [CleanupCandidate] {
+        let downloads = home.appending(path: "Downloads")
+        let extensions = Set(["dmg", "pkg", "zip", "tar", "gz"])
+        return immediateFiles(in: downloads).compactMap { url in
+            guard extensions.contains(url.pathExtension.lowercased()) else { return nil }
+            let size = allocatedSize(of: url)
+            guard size >= 100 * 1_024 * 1_024 else { return nil }
+            return CleanupCandidate(
+                url: url,
+                size: size,
+                modified: modificationDate(of: url),
+                kind: .installer,
+                risk: .review,
+                recommendation: "Review whether the installed application still needs this downloaded installer.",
+                evidence: "Large installer or archive in Downloads; removal is not automatic."
+            )
+        }
+    }
+
+    private func virtualMachineCandidates(home: URL) -> [CleanupCandidate] {
+        let roots = Self.vmPaths.map { (home.appending(path: $0.path), $0.ext) }
+
+        return roots.flatMap { root, requiredExtension in
+            immediateFiles(in: root, includeDirectories: true).compactMap { url in
+                if !requiredExtension.isEmpty && url.pathExtension.lowercased() != requiredExtension {
+                    return nil
+                }
+                let size = allocatedSize(of: url)
+                guard size >= 1_024 * 1_024 * 1_024 else { return nil }
+                return CleanupCandidate(
+                    url: url,
+                    size: size,
+                    modified: modificationDate(of: url),
+                    kind: .virtualMachine,
+                    risk: .review,
+                    recommendation: "Move only while stopped, then byte-verify and re-register it at the destination.",
+                    evidence: "Recognized VM bundle or VM directory; disk images are large but usually relocatable."
+                )
+            }
+        }
+    }
+
+    private func managedModelCandidates(home: URL) -> [CleanupCandidate] {
+        return Self.modelPaths.compactMap { relativePath in
+            let url = home.appending(path: relativePath)
+            let size = allocatedSize(of: url)
+            guard size >= 500 * 1_024 * 1_024 else { return nil }
+            return CleanupCandidate(
+                url: url,
+                size: size,
+                modified: modificationDate(of: url),
+                kind: .managedModel,
+                risk: .protected,
+                recommendation: "Do not move automatically. Use the application's supported storage setting if one exists.",
+                evidence: "Large model data stored inside an application-managed location.",
+                selectable: false
+            )
+        }
+    }
+
+    private func immediateFiles(in directory: URL, includeDirectories: Bool = false) -> [URL] {
+        guard let contents = try? fileManager.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else { return [] }
+
+        return contents.filter { url in
+            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey]) else {
+                return false
+            }
+            return values.isRegularFile == true || (includeDirectories && values.isDirectory == true)
+        }
+    }
+
+    private static let vmPaths = [
+        (path: "Library/Containers/com.utmapp.UTM/Data/Documents", ext: "utm"),
+        (path: "VirtualBox VMs", ext: "")
+    ]
+    private static let modelPaths = [
+        ".diffusionbee",
+        "Library/Application Support/Off Grid AI Desktop/models",
+        "Library/Application Support/app.cotypist.Cotypist/Models"
+    ]
+
+    func contents(of directory: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) throws -> [CleanupCandidate] {
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey,
+            .isHiddenKey, .isUserImmutableKey, .isSystemImmutableKey, .isVolumeKey, .contentModificationDateKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
+        let urls = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))
+        let protected = (Self.modelPaths + Self.vmPaths.map(\.path) + [".Trash"]).map {
+            home.appending(path: $0).path.lowercased() + "/"
+        }
+        let roots = ["Desktop", "Downloads", "Documents", "Movies", "Music", "Pictures", "Library", "Applications", "Public"]
+            .map { home.appending(path: $0).path.lowercased() }
+        let homePath = home.path.lowercased() + "/"
+        return try urls.compactMap { url in
+            try Task.checkCancellation()
+            guard let values = try? url.resourceValues(forKeys: keys), values.isSymbolicLink != true,
+                  values.isDirectory == true || values.isRegularFile == true else { return nil }
+            let folder = values.isDirectory == true
+            let path = url.path.lowercased() + "/"
+            let external = path.hasPrefix("/volumes/") && url.pathComponents.count > 3
+            let system = values.isSystemImmutable == true ||
+                ["/system/", "/library/", "/usr/", "/bin/", "/sbin/", "/private/", "/dev/"].contains { path.hasPrefix($0) }
+                || [".spotlight-v100", ".fseventsd", ".trashes", ".documentrevisions-v100", ".ds_store"].contains(url.lastPathComponent.lowercased())
+            let allowed = values.isUserImmutable != true && values.isSystemImmutable != true
+                && (path.hasPrefix(homePath) && path != homePath || external)
+                && values.isVolume == false && !roots.contains(url.path.lowercased())
+                && !protected.contains { path.hasPrefix($0) || $0.hasPrefix(path) }
+                && !path.contains(".utm/") && !path.contains("/.trashes/")
+            var item = CleanupCandidate(url: url,
+                size: folder ? 0 : Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0),
+                modified: values.contentModificationDate, kind: folder ? .folder : .file,
+                risk: allowed ? .review : .protected, recommendation: "", evidence: "",
+                selectable: allowed && values.contentModificationDate != nil)
+            item.hidden = values.isHidden == true || url.lastPathComponent.hasPrefix(".")
+            item.systemItem = system
+            return item
+        }
+    }
+
+    func allocatedSize(of url: URL, options: FileManager.DirectoryEnumerationOptions = [.skipsHiddenFiles, .skipsPackageDescendants]) -> Int64 {
+        guard fileManager.fileExists(atPath: url.path) else { return 0 }
+        var total: Int64 = 0
+        let keys: Set<URLResourceKey> = [
+            .isRegularFileKey,
+            .isSymbolicLinkKey,
+            .totalFileAllocatedSizeKey,
+            .fileAllocatedSizeKey
+        ]
+
+        if let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true {
+            return Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
+        }
+
+        guard let enumerator = fileManager.enumerator(
+            at: url,
+            includingPropertiesForKeys: Array(keys),
+            options: options
+        ) else { return 0 }
+
+        for case let child as URL in enumerator {
+            if Task.isCancelled { return 0 }
+            guard let values = try? child.resourceValues(forKeys: keys) else { continue }
+            if values.isSymbolicLink == true {
+                enumerator.skipDescendants()
+                continue
+            }
+            if values.isRegularFile == true {
+                total += Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
+            }
+        }
+        return total
+    }
+
+    private func modificationDate(of url: URL) -> Date? {
+        try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+    }
+
+    private func localSnapshots() -> [String] {
+        command("/usr/bin/tmutil", arguments: ["listlocalsnapshots", "/"])
+            .split(separator: "\n")
+            .map(String.init)
+            .filter { $0.contains("com.apple.TimeMachine") }
+    }
+
+    private func timeMachineExclusion(path: String) -> Bool? {
+        let output = command("/usr/bin/tmutil", arguments: ["isexcluded", path])
+        if output.contains("[Excluded]") { return true }
+        if output.contains("[Included]") { return false }
+        return nil
+    }
+
+    private func command(_ executable: String, arguments: [String]) -> String {
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        process.standardOutput = pipe
+        process.standardError = Pipe()
+        do {
+            try process.run()
+            process.waitUntilExit()
+            return String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        } catch {
+            return ""
+        }
+    }
+
+    private func riskRank(_ risk: CandidateRisk) -> Int {
+        switch risk {
+        case .low: 0
+        case .review: 1
+        case .protected: 2
+        }
+    }
+}
+
+// One snapshot per scan. Only completed directories survive interrupted navigation.
+actor FolderSizes {
+    private var totals: [String: Int64] = [:]
+
+    func size(of folder: URL) throws -> Int64 {
+        try Task.checkCancellation()
+        if let total = totals[folder.path] { return total }
+
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey,
+                                         .totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
+        let children = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))
+        var total: Int64 = 0
+        for child in children ?? [] {
+            try Task.checkCancellation()
+            guard let values = try? child.resourceValues(forKeys: keys), values.isSymbolicLink != true else { continue }
+            if values.isDirectory == true {
+                total += try size(of: child)
+            } else if values.isRegularFile == true {
+                total += Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
+            }
+        }
+        totals[folder.path] = total
+        return total
+    }
+
+    func applyCachedSizes(to rows: [CleanupCandidate]) -> [CleanupCandidate] {
+        var result = rows
+        for index in result.indices where result[index].awaitingSize {
+            if let size = totals[result[index].url.path] {
+                result[index].size = size
+                result[index].awaitingSize = false
+            }
+        }
+        return result
+    }
+}
