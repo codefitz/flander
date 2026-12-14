@@ -6,7 +6,7 @@ enum CandidateKind: String, CaseIterable, Codable, Sendable {
     case recording = "Recording"
     case installer = "Installer"
     case virtualMachine = "Virtual machine"
-    case cache = "Regenerable cache"
+    case cache = "Cache"
     case managedModel = "App-managed model"
 
     var symbol: String {
@@ -41,20 +41,21 @@ struct CleanupCandidate: Identifiable, Hashable, Sendable {
     let url: URL
     var size: Int64
     var awaitingSize = false
+    private(set) var incomplete = false
     var indicator = FileGuide.Indicator.unknown
     var hidden = false
     var systemItem = false
     var fileType: String {
-        if kind == .folder { return "Folders" }
+        if kind == .folder || kind == .cache { return "Folders" }
         return url.pathExtension.isEmpty ? "No extension" : "." + url.pathExtension.lowercased()
     }
     let owner: String
     let modified: Date?
     let kind: CandidateKind
-    let risk: CandidateRisk
+    private(set) var risk: CandidateRisk
     let recommendation: String
     let evidence: String
-    let selectable: Bool
+    private(set) var selectable: Bool
     private let device: UInt64?
     private let fileID: UInt64?
 
@@ -87,10 +88,69 @@ struct CleanupCandidate: Identifiable, Hashable, Sendable {
         device = (attributes?[.systemNumber] as? NSNumber)?.uint64Value
     }
 
+    func textPreview() async -> String? {
+        let name = url.lastPathComponent.lowercased()
+        guard kind == .file, indicator != .critical, !Task.isCancelled,
+              !name.hasPrefix(".env"), !["pem", "key", "p12"].contains(url.pathExtension.lowercased()),
+              !url.pathComponents.contains(where: { [".ssh", ".gnupg", ".aws", "Keychains"].contains($0) }),
+              let device, let fileID else { return nil }
+
+        func readable(_ info: stat) -> Bool {
+            info.st_mode & S_IFMT == S_IFREG && info.st_flags & UInt32(SF_DATALESS) == 0
+                && UInt64(bitPattern: Int64(info.st_dev)) == device && info.st_ino == fileID
+        }
+        var info = stat()
+        guard lstat(url.path, &info) == 0, readable(info) else { return nil }
+        let descriptor = open(url.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW_ANY)
+        guard descriptor >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? handle.close() }
+        let limit = 4096
+        guard fstat(descriptor, &info) == 0, readable(info), !Task.isCancelled,
+              let data = try? handle.read(upToCount: limit + 1) else { return nil }
+        let utf16 = data.starts(with: [0xff, 0xfe]) || data.starts(with: [0xfe, 0xff])
+        let truncated = data.count > limit
+        // A preview may end partway through a Unicode character.
+        for trim in 0...(truncated ? 3 : 0) {
+            let bytes = data.prefix(limit).dropLast(trim)
+            guard let text = String(data: bytes, encoding: utf16 ? .utf16 : .utf8) else { continue }
+            guard !text.isEmpty, !text.unicodeScalars.contains(where: {
+                CharacterSet.controlCharacters.contains($0) && !CharacterSet.whitespacesAndNewlines.contains($0)
+            }) else { return nil }
+            return truncated ? text + "\n…" : text
+        }
+        return nil
+    }
+
+    mutating func apply(_ summary: FolderSizes.Summary) {
+        size = summary.size
+        indicator = summary.indicator
+        awaitingSize = false
+        incomplete = summary.incomplete
+        if incomplete || indicator == .critical {
+            risk = .protected
+            selectable = false
+        }
+    }
+
     func remove(permanently: Bool) throws {
         let manager = FileManager.default
+        guard selectable, url.resolvingSymlinksInPath().path == url.path else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        if kind == .cache || kind == .folder {
+            let current = try FolderSizes.inspect(url)
+            guard !current.incomplete, current.indicator != .critical, current.indicator == indicator,
+                  FileGuide.builtin.lookup(url, folder: true)?.indicator != .critical else {
+                throw CocoaError(.fileWriteNoPermission, userInfo: [
+                    NSLocalizedDescriptionKey: "Changed, protected or unreadable contents. Refresh and inspect the folder."
+                ])
+            }
+        } else if FileGuide.indicator(for: url) == .critical {
+            throw CocoaError(.fileWriteNoPermission)
+        }
         let attributes = try manager.attributesOfItem(atPath: url.path)
-        guard selectable, let fileID, let modified, let device,
+        guard let fileID, let modified, let device,
               (attributes[.systemNumber] as? NSNumber)?.uint64Value == device,
               (attributes[.systemFileNumber] as? NSNumber)?.uint64Value == fileID,
               attributes[.modificationDate] as? Date == modified,
@@ -146,5 +206,12 @@ enum ByteCount {
         formatter.includesUnit = true
         formatter.isAdaptive = true
         return formatter.string(fromByteCount: value)
+    }
+}
+
+extension Array where Element == CleanupCandidate {
+    func shared(_ key: KeyPath<Element, String>) -> String? {
+        guard let value = first?[keyPath: key], allSatisfy({ $0[keyPath: key] == value }) else { return nil }
+        return value
     }
 }

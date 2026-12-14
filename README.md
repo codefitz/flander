@@ -34,6 +34,10 @@ The menu bar shows available space and offers another way to start a scan. The c
 
 ## File Guide
 
+Click a browser row to inspect it without marking it for cleanup. Command-click or Shift-click to compare items. The inspector shows only matching file type and owner for multiple items. The sidebar button hides or reopens the inspector. Use checkboxes to choose cleanup items. Changing the checkboxes also updates the inspector.
+
+The inspector pairs the browser colour with its meaning. Grey indicates an unidentified item. A single local text file can show a read-only preview of the first 4 KiB (UTF-8 or UTF-16 with a byte order mark). An ellipsis marks a shortened preview. Flander skips known critical files, common credential paths and dataless placeholders. Other text files may still contain private information.
+
 For example, the guide explains that `~/.psql_history` stores commands entered in PostgreSQL’s psql client. Removing it loses saved command history and leaves the databases intact.
 
 Built-in explanations work offline. The first browser visit offers an optional download of 772 additional hidden file and folder associations. Use the book button to download them later, read the licence or remove the mappings.
@@ -45,7 +49,8 @@ Built-in explanations work offline. The first browser visit offers an optional d
 ## Cleanup limits
 
 - Scanning is read-only. Browser removal is restricted to eligible paths under the home folder and on external volumes. Standard home folders and recognised VM and managed model locations have additional protections.
-- **Selecting a folder includes hidden and filtered contents.** Flander checks the selected item’s identity and modification time before removal. For folders this check covers the directory itself, leaving changes deeper inside it undetected.
+- **Selecting a folder includes hidden and filtered contents.** Flander checks the selected item’s identity and modification time before removal. Folders are checked again for protected or unreadable descendants and changes in the highest indicator. Other changes deep inside a folder may go undetected.
+- pip, Homebrew and Blender Benchmark caches require review. Their locations cannot establish that every file can be replaced.
 - Folder sizes count readable contents, skip symbolic links and are cached during browsing. Use **Refresh** after external changes. Unreadable files can make totals incomplete.
 - Close the relevant apps and verify backups before cleanup. Flander does not yet check open file handles or verify that individual files can be restored.
 

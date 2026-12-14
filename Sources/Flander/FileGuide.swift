@@ -27,50 +27,74 @@ struct FileGuide: Codable, Sendable {
         "numbers", "ppt", "pptx", "key", "jpg", "jpeg", "heic", "png", "mov", "mp4"
     ]
 
+    struct Finding {
+        let purpose: String
+        let effect: String
+        let source: String
+        let folder: Bool
+        let indicator: Indicator
+
+        var explanation: String { purpose + "\nIf removed: " + effect }
+    }
+
+    private static let credentials: Set<String> = [
+        ".aws/credentials", ".pgpass", ".npmrc", ".netrc", ".git-credentials",
+        ".ssh/authorized_keys", ".ssh/id_rsa", ".ssh/id_ed25519", ".ssh/id_ecdsa",
+        ".kube/config", ".docker/config.json"
+    ]
+
     static func indicator(for url: URL) -> Indicator {
+        builtin.lookup(url, folder: false)?.indicator ?? .unknown
+    }
+
+    func lookup(_ url: URL, folder: Bool, homePrefix: String = FileGuide.homePrefix) -> Finding? {
+        func finding(_ pair: (String, String), _ indicator: Indicator, _ source: String = "Known home path") -> Finding {
+            Finding(purpose: pair.0, effect: pair.1, source: source, folder: folder, indicator: indicator)
+        }
         let path = url.path
-        if path.contains(".app/Contents/") || path.hasPrefix("/System/") {
-            return .critical
+        if path.hasPrefix("/System/") || (path + "/").contains(".app/Contents/") {
+            return finding(("Part of macOS or an application.", "The system or app may stop working."), .critical, "System or app path")
         }
         if path.hasPrefix(homePrefix) {
             let relative = String(path.dropFirst(homePrefix.count))
-            switch relative {
-            case ".aws/credentials", ".pgpass", ".npmrc", ".ssh/authorized_keys",
-                 ".ssh/id_rsa", ".ssh/id_ed25519", ".ssh/id_ecdsa":
-                return .critical
-            default:
-                if files[relative] != nil { return .settings }
+            if !folder && Self.credentials.contains(relative) {
+                return finding(Self.files[relative] ?? ("This file can hold access keys or sign-in details.", "You may lose access to services or servers."), .critical)
+            }
+            if let pair = (folder ? Self.folders : Self.files)[relative] {
+                let critical = [".ssh", ".aws", ".gnupg", "Library/Keychains"].contains(relative)
+                let personal = ["Library/Mail", "Pictures/Photos Library.photoslibrary", "Library/Application Support/MobileSync/Backup"].contains(relative)
+                return finding(pair, critical ? .critical : personal ? .personal : .settings)
+            }
+            if Self.files[relative] != nil || Self.folders[relative] != nil || Self.credentials.contains(relative) { return nil }
+            if let app = apps[relative] {
+                return finding(("XDG Ninja associates this path with \(app). Its exact purpose is unknown.", "You could lose settings or saved data."), .unknown, "XDG Ninja association")
             }
         }
-        if url.lastPathComponent == ".DS_Store" { return .reproducible }
+        guard !folder else { return nil }
+        if url.lastPathComponent == ".DS_Store" {
+            return finding(("Finder stores this folder’s view settings and icon positions.", "Finder may reset the layout and create a new file."), .reproducible, "Finder filename")
+        }
         let ext = url.pathExtension.lowercased()
-        if personalTypes.contains(ext) { return .personal }
-        if ["conf", "ini", "cfg"].contains(ext) { return .settings }
-        return .unknown
+        if ["sqlite", "sqlite3", "db"].contains(ext) {
+            return finding(("Possibly a local database.", "Stored records or app data could be lost."), .personal, "File extension")
+        }
+        if Self.personalTypes.contains(ext) {
+            return finding(("Possibly a personal document or media file.", "You could lose the only copy."), .personal, "File extension")
+        }
+        if ["conf", "ini", "cfg"].contains(ext) {
+            return finding(("Possibly an app configuration file.", "Custom settings may be lost."), .settings, "File extension")
+        }
+        return nil
     }
 
     func tooltip(_ url: URL, folder: Bool) -> String? {
-        let name = url.lastPathComponent
-        if !folder && name == ".DS_Store" {
-            return "Finder stores this folder’s view settings and icon positions.\nIf removed: Finder may reset the layout and create a new file."
-        }
-        let home = Self.homePrefix
-        guard url.path.hasPrefix(home) else { return nil }
-        let path = String(url.path.dropFirst(home.count))
-        if let entry = (folder ? Self.folders : Self.files)[path] {
-            return entry.0 + "\nIf removed: " + entry.1
-        }
-        guard let app = apps[path] else { return nil }
-        if !folder && name.hasSuffix("_history") {
-            return "Likely stores command history for \(app).\nIf removed: Earlier commands may no longer be available to recall."
-        }
-        if !folder && (name.hasSuffix("rc") || name.hasSuffix(".conf")) {
-            return "Likely stores settings for \(app).\nIf removed: Custom settings may be lost and the app may revert to defaults."
-        }
-        return "XDG Ninja associates this path with \(app). Its exact purpose is unknown.\nIf removed: You could lose settings or saved data. Check the contents first."
+        lookup(url, folder: folder)?.explanation
     }
 
     private static let files = [
+        ".bashrc": ("Bash can load these interactive shell settings.", "Aliases and shell functions may stop working."),
+        ".profile": ("Login shells can load environment settings here.", "Commands may lose access to configured tools."),
+        ".zshenv": ("Zsh reads environment settings here.", "Shell scripts may lose required variables."),
         ".psql_history": ("PostgreSQL’s psql tool saves previously entered database commands here.", "You lose this command history. Your databases are unaffected."),
         ".pgpass": ("PostgreSQL clients use this file for saved passwords.", "You may need to enter passwords again. Automated connections may fail."),
         ".pg_service.conf": ("PostgreSQL stores named connection settings here.", "Connections using those names may fail."),
@@ -88,7 +112,19 @@ struct FileGuide: Codable, Sendable {
         ".aws/credentials": ("AWS tools use these saved credentials to access accounts.", "Tools using these profiles may stop connecting.")
     ]
 
+    static let cachePaths = ["Library/Caches/pip", "Library/Caches/Homebrew", "Library/Caches/blender-benchmark-launcher"]
+
     private static let folders = [
+        "Library/Caches/pip": ("pip caches downloads and built wheels here.", "Installing packages may require a network connection or rebuilding wheels."),
+        "Library/Caches/Homebrew": ("Homebrew caches package downloads here.", "Reinstalling packages may require fresh downloads. Older versions may be unavailable."),
+        "Library/Caches/blender-benchmark-launcher": ("Blender Benchmark stores local benchmark resources here.", "Running benchmarks may require downloading resources again."),
+        ".gradle/caches": ("Gradle caches dependencies and build outputs here.", "Offline builds may fail until dependencies are downloaded and outputs rebuilt."),
+        ".npm/_cacache": ("npm caches package content here.", "Offline installs may fail until packages are downloaded again."),
+        ".gnupg": ("GnuPG stores keys and trust settings here.", "Encrypted data may become inaccessible."),
+        "Library/Keychains": ("macOS stores keychains here.", "You may lose passwords and certificates."),
+        "Library/Mail": ("Mail stores messages and attachments here.", "Local-only mail may be lost."),
+        "Pictures/Photos Library.photoslibrary": ("Photos stores a library of photos, videos and edits here.", "You may lose originals and edits."),
+        "Library/Application Support/MobileSync/Backup": ("Local iPhone and iPad backups are stored here.", "You may lose the ability to restore a device."),
         ".ssh": ("SSH stores keys and remote connection settings here.", "You may permanently lose access to servers and Git repositories."),
         ".aws": ("AWS tools store account profiles and credentials here.", "Commands and apps may lose access to cloud services."),
         ".npm": ("npm stores downloaded packages and logs here.", "Packages may need downloading again and logs will be lost."),

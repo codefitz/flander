@@ -60,26 +60,20 @@ struct StorageScanner {
         }
     }
 
-    private func cacheCandidates(home: URL) -> [CleanupCandidate] {
-        let relativePaths = [
-            "Library/Caches/pip",
-            "Library/Caches/Homebrew",
-            "Library/Caches/blender-benchmark-launcher"
-        ]
-
-        return relativePaths.compactMap { relativePath in
+    func cacheCandidates(home: URL, minimumSize: Int64 = 100 * 1_024 * 1_024) -> [CleanupCandidate] {
+        FileGuide.cachePaths.compactMap { relativePath in
             let url = home.appending(path: relativePath)
-            let size = allocatedSize(of: url)
-            guard size >= 100 * 1_024 * 1_024 else { return nil }
-            return CleanupCandidate(
-                url: url,
-                size: size,
-                modified: modificationDate(of: url),
-                kind: .cache,
-                risk: .low,
-                recommendation: "Safe cleanup candidate. The owning tool can download or rebuild it later.",
-                evidence: "Known package or benchmark cache; no source documents are stored here."
+            guard url.resolvingSymlinksInPath().path == url.path,
+                  let finding = FileGuide.builtin.lookup(url, folder: true, homePrefix: home.path + "/"),
+                  let summary = try? FolderSizes.inspect(url),
+                  summary.size >= minimumSize else { return nil }
+            var item = CleanupCandidate(
+                url: url, size: summary.size, modified: modificationDate(of: url), kind: .cache,
+                risk: .review, recommendation: finding.effect,
+                evidence: finding.purpose + " Check for unrelated files before removal."
             )
+            item.apply(summary)
+            return item
         }
     }
 
@@ -213,12 +207,14 @@ struct StorageScanner {
                 && values.isVolume == false && !roots.contains(url.path.lowercased())
                 && !protected.contains { path.hasPrefix($0) || $0.hasPrefix(path) }
                 && !path.contains(".utm/") && !path.contains("/.trashes/")
+            let finding = FileGuide.builtin.lookup(url, folder: folder, homePrefix: home.path + "/")
             var item = CleanupCandidate(url: url,
                 size: folder ? 0 : Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0),
                 modified: values.contentModificationDate, kind: folder ? .folder : .file,
-                risk: allowed ? .review : .protected, recommendation: "", evidence: "",
+                risk: allowed && finding?.indicator != .critical ? .review : .protected,
+                recommendation: finding?.effect ?? "", evidence: finding?.purpose ?? "",
                 selectable: allowed && values.contentModificationDate != nil)
-            if !folder { item.indicator = FileGuide.indicator(for: url) }
+            if !folder { item.indicator = finding?.indicator ?? .unknown }
             item.hidden = values.isHidden == true || url.lastPathComponent.hasPrefix(".")
             item.systemItem = system
             return item
@@ -305,6 +301,7 @@ struct StorageScanner {
 // One snapshot per scan. Only completed directories survive interrupted navigation.
 actor FolderSizes {
     struct Summary {
+        var incomplete = false
         var size: Int64 = 0
         var indicator = FileGuide.Indicator.unknown
     }
@@ -312,25 +309,55 @@ actor FolderSizes {
     private var totals: [String: Summary] = [:]
 
     func summary(of folder: URL) throws -> Summary {
+        try Self.walk(folder, totals: &totals)
+    }
+
+    static func inspect(_ folder: URL) throws -> Summary {
+        let values = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isVolumeKey])
+        guard values.isDirectory == true, values.isSymbolicLink == false, values.isVolume == false else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        var totals: [String: Summary] = [:]
+        return try walk(folder, totals: &totals)
+    }
+
+    private static func walk(_ folder: URL, totals: inout [String: Summary]) throws -> Summary {
         try Task.checkCancellation()
         if let total = totals[folder.path] { return total }
-
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey,
-                                         .totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
+            .isVolumeKey, .isUserImmutableKey, .isSystemImmutableKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
         let children = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))
         var total = Summary()
+        total.incomplete = children == nil
         for child in children ?? [] {
             try Task.checkCancellation()
-            guard let values = try? child.resourceValues(forKeys: keys), values.isSymbolicLink != true else { continue }
-            if values.isDirectory == true {
-                let nested = try summary(of: child)
+            guard let values = try? child.resourceValues(forKeys: keys) else {
+                total.incomplete = true
+                continue
+            }
+            if values.isSymbolicLink == true { continue }
+            let directory = values.isDirectory == true
+            if values.isUserImmutable == true || values.isSystemImmutable == true ||
+                child.pathExtension.lowercased() == "utm" || child.lastPathComponent.lowercased() == ".trashes" {
+                total.indicator = .critical
+            }
+            if directory && values.isVolume != false {
+                total.incomplete = true
+                continue
+            }
+            if total.indicator != .critical {
+                let finding = FileGuide.builtin.lookup(child, folder: directory)
+                total.indicator = max(total.indicator, finding?.indicator ?? .unknown)
+            }
+            if directory {
+                let nested = try walk(child, totals: &totals)
                 total.size += nested.size
                 total.indicator = max(total.indicator, nested.indicator)
+                total.incomplete = total.incomplete || nested.incomplete
             } else if values.isRegularFile == true {
-                if total.indicator != .critical {
-                    total.indicator = max(total.indicator, FileGuide.indicator(for: child))
-                }
                 total.size += Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
+            } else {
+                total.incomplete = true
             }
         }
         totals[folder.path] = total
@@ -341,9 +368,7 @@ actor FolderSizes {
         var result = rows
         for index in result.indices where result[index].awaitingSize {
             if let summary = totals[result[index].url.path] {
-                result[index].size = summary.size
-                result[index].indicator = summary.indicator
-                result[index].awaitingSize = false
+                result[index].apply(summary)
             }
         }
         return result

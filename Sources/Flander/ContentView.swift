@@ -12,6 +12,11 @@ struct ContentView: View {
             Divider()
             if let directory = model.directory {
                 browser(directory)
+                    .inspector(isPresented: $model.showingInspector) {
+                        FileInspector(items: model.entries.filter { model.inspectedIDs.contains($0.id) },
+                                      model: model)
+                            .inspectorColumnWidth(min: 230, ideal: 270, max: 380)
+                    }
             } else if model.isScanning && model.report.scannedAt == .distantPast {
                 scanningView
             } else {
@@ -124,6 +129,8 @@ struct ContentView: View {
         let largest = max(1, model.entries.lazy.map(\.size).max() ?? 0)
         return VStack(spacing: 0) {
             HStack {
+                Button("File information", systemImage: "sidebar.right") { model.showingInspector.toggle() }
+                    .labelStyle(.iconOnly).disabled(model.inspectedIDs.isEmpty)
                 Button("Up", systemImage: "arrow.up") { model.browse(directory.deletingLastPathComponent()) }
                     .disabled(directory.path == "/")
                 Button("Home", systemImage: "house") { model.browse(FileManager.default.homeDirectoryForCurrentUser) }
@@ -187,7 +194,7 @@ struct ContentView: View {
                         .disabled(model.downloadingGuide)
                 }.font(.callout).padding(.horizontal).padding(.bottom, 8)
             }
-            List(model.entries) { item in
+            List(model.entries, selection: $model.inspectedIDs) { item in
                 HStack(spacing: 12) {
                     if item.selectable {
                         Toggle(item.url.lastPathComponent, isOn: Binding(
@@ -218,7 +225,7 @@ struct ContentView: View {
                             Label(item.url.lastPathComponent, systemImage: "doc")
                         }
                     }
-                    .help(model.guide.tooltip(item.url, folder: item.kind == .folder) ?? item.url.path)
+                    .help(item.guideText(model.guide))
                     Spacer()
                     Label(item.owner, systemImage: "person")
                         .font(.caption)
@@ -395,6 +402,94 @@ struct ContentView: View {
     }
 }
 
+private extension CleanupCandidate {
+    func guideText(_ guide: FileGuide) -> String {
+        let finding = guide.lookup(url, folder: kind == .folder || kind == .cache)
+        let details = finding?.explanation ?? (recommendation.isEmpty
+            ? "Purpose unknown. Removing this item could lose unique data."
+            : recommendation)
+        return details + "\n" + advice
+    }
+
+    var advice: String {
+        if incomplete { return "Inspection was incomplete. Reveal in Finder to check unreadable or mounted contents." }
+        if indicator == .critical && kind == .folder { return "Contains protected items. Inspect the folder in Finder." }
+        if !selectable { return "Protected. Reveal in Finder to inspect." }
+        if awaitingSize { return "Checking folder contents…" }
+        return "Review the contents and confirm you have a copy before removal."
+    }
+}
+
+private struct FileInspector: View {
+    let items: [CleanupCandidate]
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text(items.count == 1 ? "File Guide" : "Shared attributes").font(.headline)
+                    Spacer()
+                    Button("Close", systemImage: "xmark.circle.fill") { model.showingInspector = false }
+                        .buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(.secondary)
+                }
+                if let item = items.first {
+                    if items.count == 1 {
+                        Label(item.url.lastPathComponent, systemImage: item.kind.symbol).font(.title3.bold())
+                        HStack(alignment: .firstTextBaseline, spacing: 7) {
+                            Circle().fill(item.indicator == .unknown ? Color.secondary : item.indicator.color)
+                                .frame(width: 9, height: 9)
+                            Text(item.awaitingSize ? "Checking contents…" :
+                                    item.indicator == .unknown ? "Unidentified" : item.indicatorLabel)
+                                .font(.callout)
+                        }
+                        if let preview = model.preview, preview.id == item.id {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Text preview").font(.caption.bold()).foregroundStyle(.secondary)
+                                ScrollView {
+                                    Text(verbatim: preview.text)
+                                        .font(.system(.caption, design: .monospaced))
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(8)
+                                }
+                                .frame(height: 160)
+                                .id(item.id)
+                                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                            }
+                        }
+                        let finding = model.guide.lookup(item.url, folder: item.kind == .folder)
+                        field("Purpose", finding?.purpose ?? "Unknown")
+                        field("If removed", finding?.effect ?? "You could lose unique data.")
+                        field(item.risk.rawValue, item.advice)
+                        if let finding { field("Source", finding.source) }
+                        Divider()
+                        field("Location", item.url.path)
+                        if !item.awaitingSize { field("Allocated size", ByteCount.string(item.size)) }
+                        if let date = item.modified { field("Modified", date.formatted()) }
+                    }
+                    if let type = items.shared(\.fileType) { field("File type", type) }
+                    if let owner = items.shared(\.owner), owner != "Unknown" { field("Owner", owner) }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding().textSelection(.enabled)
+        }
+        .task(id: model.showingInspector && items.count == 1 ? items.first?.id : nil) {
+            guard model.showingInspector, items.count == 1, let item = items.first,
+                  let text = await item.textPreview(),
+                  !Task.isCancelled, model.showingInspector, model.inspectedIDs == [item.id] else { return }
+            model.preview = (item.id, text)
+        }
+    }
+
+    private func field(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.caption.bold()).foregroundStyle(.secondary)
+            Text(value).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 private struct VolumeCard: View {
     let volume: VolumeSummary
     let browse: () -> Void
@@ -476,6 +571,9 @@ private struct CandidateCard: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text(candidate.recommendation)
+                if candidate.kind == .cache && !candidate.selectable {
+                    Text(candidate.advice).foregroundStyle(.secondary)
+                }
                 Label(candidate.evidence, systemImage: "doc.text.magnifyingglass")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -544,6 +642,8 @@ private struct CleanupPlanView: View {
                         Text(ByteCount.string(candidate.size))
                             .monospacedDigit()
                     }
+                    Text(candidate.guideText(model.guide))
+                        .font(.callout)
                     Text(candidate.url.path)
                         .textSelection(.enabled)
                         .font(.caption)

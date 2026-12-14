@@ -1,6 +1,6 @@
 # Flander file identification and cleanup plan
 
-Proposed work, 14 December 2026. The browser now shows File Guide indicators alongside the existing scanner rules. The order below prioritises evidence that changes a cleanup decision.
+Progress as of 14 December 2026. The browser and scanner share File Guide lookups. The order below prioritises evidence that changes a cleanup decision.
 
 ## Browser indicators (implemented)
 
@@ -11,7 +11,7 @@ Hover over a dot for its meaning or open File Guide for the legend. Priority ris
 - Blue flags potentially personal documents and media by extension.
 - Red flags known credential and access files, app bundle contents and files under `/System`.
 
-Folder measurement caches the highest priority among identified descendants, including hidden files. Empty and unidentified trees have no dot. Refresh to rescan. These are name and path rules, so unreadable or unfamiliar files may be missed. Indicators do not change cleanup permissions or selection.
+Folder measurement caches the highest priority among identified descendants, including hidden files. Empty and unidentified trees have no dot. Refresh to rescan. These are name and path rules, so unreadable or unfamiliar files may be missed. Known critical paths and protected descendants block cleanup. Incomplete folder checks also block cleanup.
 
 ## What the user should see
 
@@ -22,6 +22,10 @@ For example, a PDF might say “Created with Word · Downloaded by Safari · Ope
 ## Phase 1 — connect purpose to risk
 
 ### 1. Known names and paths
+
+Implemented the structured lookup, expanded built-in rules, hover text, single-item inspector, shared type and owner for multiple items, and cleanup review guidance. The three cache locations now require Review. Folder measurements include hidden and package contents, skip symlinks and stop at mount boundaries. Removal rechecks the highest indicator and blocks incomplete or protected folders. Individual descendant changes can still go undetected.
+
+Remaining work includes evidence for any future low-risk cache classification, richer source details and fresh checks when opening review.
 
 - Refactor FileGuide.tooltip into a lookup returning purpose, removal effect, source and expected item kind. Render that result in ContentView and reuse it in StorageScanner. Never infer a decision by parsing tooltip prose.
 - Match exact home-relative paths and file/folder kinds first. Keep the optional XDG Ninja import for associations. Treat suffix guesses as tentative. Ignore ambiguous matches and never translate upstream relocation advice into deletion advice.

@@ -28,7 +28,21 @@ final class AppModel: ObservableObject {
 
     @Published private(set) var report = ScanReport.empty
     @Published private(set) var isScanning = false
-    @Published var selectedIDs: Set<UUID> = []
+    @Published var showingInspector = false {
+        didSet { if !showingInspector { preview = nil } }
+    }
+    @Published var preview: (id: UUID, text: String)?
+    @Published var inspectedIDs: Set<UUID> = [] {
+        didSet {
+            if inspectedIDs != oldValue {
+                preview = nil
+                showingInspector = !inspectedIDs.isEmpty
+            }
+        }
+    }
+    @Published var selectedIDs: Set<UUID> = [] {
+        didSet { if directory != nil && selectedIDs != oldValue { inspectedIDs = selectedIDs } }
+    }
     @Published var showingPlan = false
     @Published var cleanupResult: String?
     @Published private(set) var isCleaning = false
@@ -110,7 +124,8 @@ final class AppModel: ObservableObject {
             matchesOwner($0) && (showHidden || !$0.hidden) && (showSystem || !$0.systemItem) &&
             (showLocked || $0.selectable) && sizeFilter.includes($0) && (fileType.isEmpty || $0.fileType == fileType)
         }.sorted(by: browserSort.ordered)
-        if !selectedIDs.isEmpty { selectedIDs.formIntersection(entries.map(\.id)) }
+        if !inspectedIDs.isEmpty { inspectedIDs.formIntersection(entries.map(\.id)) }
+        if !selectedIDs.isEmpty { selectedIDs.formIntersection(entries.filter(\.selectable).map(\.id)) }
     }
 
     @Published var browserSort = BrowserSort.largest {
@@ -142,6 +157,7 @@ final class AppModel: ObservableObject {
         guard !showingPlan, !isCleaning else { return }
         measurement?.cancel()
         measurement = nil
+        inspectedIDs.removeAll()
         selectedIDs.removeAll()
         allEntries = []
         if directory?.path != url?.path {
@@ -163,9 +179,7 @@ final class AppModel: ObservableObject {
                     for index in rows.indices where rows[index].awaitingSize {
                         try Task.checkCancellation()
                         let summary = try await sizes.summary(of: rows[index].url)
-                        rows[index].size = summary.size
-                        rows[index].indicator = summary.indicator
-                        rows[index].awaitingSize = false
+                        rows[index].apply(summary)
                         if lastUpdate.duration(to: .now) >= .milliseconds(250) {
                             await self?.display(rows, measuring: true)
                             lastUpdate = .now
