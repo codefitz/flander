@@ -10,6 +10,16 @@ Scans are read-only. You choose what goes in the Trash and review every path fir
 
 **Status** · 0.1.0 prototype · macOS 14 or later · SwiftUI · [MIT licence](LICENSE)
 
+## A sample scan
+
+These screenshots use fictional files, accounts and drives. The dashboard shows a nearly full startup disk. Among the recommendations is a 12.4 GB recording called `Reef Dive.mov`.
+
+![Flander dashboard showing disk capacity and recommendations for a virtual machine, a recording and an installer](docs/dashboard.png)
+
+Open **Movies** and choose **Treemap** to see how much space each video takes up. Click the recording’s row to read the File Guide without selecting it for cleanup.
+
+![Treemap of the Movies folder with Reef Dive.mov highlighted and the File Guide open beside it](docs/browser.png)
+
 ## Build and run
 
 Install Xcode or the macOS Command Line Tools with Swift 6.1 or later. Flander has no third-party package dependencies.
