@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct ContentView: View {
@@ -329,6 +330,18 @@ struct ContentView: View {
                         WatchOptions(folder: item.url, presented: $showingWatch)
                     }
                     Button("Reveal in Finder") { model.reveal(item) }
+                    Divider()
+                    Button("Copy Folder Path") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(item.url.deletingLastPathComponent().path, forType: .string)
+                    }
+                    Button("Copy Path with Filename") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(item.url.path, forType: .string)
+                    }
+                    Divider()
+                    Button("Move to Trash…", role: .destructive) { model.reviewForTrash(item) }
+                        .disabled(!item.selectable || item.awaitingSize || model.isScanning || model.isCleaning)
                 }
             }
             .id(directory)

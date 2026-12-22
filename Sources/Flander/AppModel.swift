@@ -344,6 +344,13 @@ final class AppModel: ObservableObject {
         showingPlan = true
     }
 
+    func reviewForTrash(_ candidate: CleanupCandidate) {
+        guard !isScanning, !isCleaning, !showingPlan, candidate.selectable,
+              !candidate.awaitingSize, entries.contains(where: { $0.id == candidate.id }) else { return }
+        selectedIDs = [candidate.id]
+        review(permanently: false)
+    }
+
     @Published private(set) var usage: OpenFiles?
     @Published var acceptPartial = false
 

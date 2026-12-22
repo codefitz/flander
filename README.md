@@ -42,6 +42,8 @@ The menu bar shows available space and offers another way to start a scan. The d
 
 Click a browser row to inspect it without marking it for cleanup. Command-click or Shift-click to compare items. The inspector shows only matching file type and owner for multiple items. The sidebar button hides or reopens the inspector. Use checkboxes to choose cleanup items. Changing the checkboxes also updates the inspector.
 
+Right-click a browser item to copy its containing folder path or its full path including the name, reveal it in Finder, or review that item for moving to Trash. Protected items and folders still being measured cannot be moved to Trash.
+
 The inspector pairs the browser colour with its meaning. Grey indicates an unidentified item. A single local text file can show a read-only preview of the first 4 KiB (UTF-8 or UTF-16 with a byte order mark). An ellipsis marks a shortened preview. Flander skips known critical files, common credential paths and dataless placeholders. Other text files may still contain private information.
 
 For example, the guide explains that `~/.psql_history` stores commands entered in PostgreSQL’s psql client. Removing it loses saved command history and leaves the databases intact.
