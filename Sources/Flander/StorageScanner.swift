@@ -301,6 +301,7 @@ struct StorageScanner {
 // One snapshot per scan. Only completed directories survive interrupted navigation.
 actor FolderSizes {
     struct Summary {
+        var fingerprint = 0
         var incomplete = false
         var size: Int64 = 0
         var indicator = FileGuide.Indicator.unknown
@@ -335,6 +336,23 @@ actor FolderSizes {
                 total.incomplete = true
                 continue
             }
+            // Directory enumeration order can change between review and removal.
+            // Include the full path so exchanging two entries changes the result.
+            var info = stat()
+            guard lstat(child.path, &info) == 0 else {
+                total.incomplete = true
+                continue
+            }
+            var entry = Hasher()
+            entry.combine(child.path.utf8.count)
+            entry.combine(child.path)
+            entry.combine(info.st_dev)
+            entry.combine(info.st_ino)
+            entry.combine(info.st_mode)
+            entry.combine(info.st_size)
+            entry.combine(info.st_ctimespec.tv_sec)
+            entry.combine(info.st_ctimespec.tv_nsec)
+            total.fingerprint ^= entry.finalize()
             if values.isSymbolicLink == true { continue }
             let directory = values.isDirectory == true
             if values.isUserImmutable == true || values.isSystemImmutable == true ||
@@ -351,6 +369,7 @@ actor FolderSizes {
             }
             if directory {
                 let nested = try walk(child, totals: &totals)
+                total.fingerprint ^= nested.fingerprint
                 total.size += nested.size
                 total.indicator = max(total.indicator, nested.indicator)
                 total.incomplete = total.incomplete || nested.incomplete

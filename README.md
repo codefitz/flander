@@ -49,7 +49,7 @@ Built-in explanations work offline. The first browser visit offers an optional d
 ## Cleanup limits
 
 - Scanning is read-only. Browser removal is restricted to eligible paths under the home folder and on external volumes. Standard home folders and recognised VM and managed model locations have additional protections.
-- **Selecting a folder includes hidden and filtered contents.** Flander checks the selected item’s identity and modification time before removal. Folders are checked again for protected or unreadable descendants and changes in the highest indicator. Other changes deep inside a folder may go undetected.
+- **Selecting a folder includes hidden and filtered contents.** Flander checks the selected item’s identity and modification time before removal. Folders are checked again for protected or unreadable descendants and changes in the highest indicator. Flander skips folders if their allocated size or descendant metadata fingerprint has changed since measurement. This check does not compare file contents or prevent changes during removal.
 - pip, Homebrew and Blender Benchmark caches require review. Their locations cannot establish that every file can be replaced.
 - Folder sizes count readable contents, skip symbolic links and are cached during browsing. Use **Refresh** after external changes. Unreadable files can make totals incomplete.
 - Close the relevant apps and verify backups before cleanup. Flander does not yet check open file handles or verify that individual files can be restored.
@@ -71,5 +71,5 @@ Use zsh or Bash for the commands above. BrowserCheck creates temporary files in 
 
 ## Project documents
 
-- [Product specification](PRODUCT_SPEC.md) covers the design goals and milestones.
+- [Product roadmap](PRODUCT_SPEC.md#roadmap) tracks implemented features and upcoming cleanup milestones.
 - [File identification and cleanup plan](FILE_GUIDE_PLAN.md) covers proposed changes, including app attribution, active file checks and better removal guidance.

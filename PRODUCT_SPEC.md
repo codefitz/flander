@@ -2,7 +2,7 @@
 
 ## Product promise
 
-Flander gives people enough trustworthy evidence to reclaim Mac storage without gambling with their data. It combines transparent system checks with AI-assisted prioritisation and explanation; deterministic safety rules always override AI suggestions.
+Flander gives people enough trustworthy evidence to reclaim Mac storage without gambling with their data. The prototype uses local checks and built-in explanations. Any future AI suggestions must respect the same safety rules.
 
 ## Target user
 
@@ -30,27 +30,29 @@ Every candidate includes:
 
 AI may rank candidates, translate evidence into plain English and identify unusual patterns. AI may not directly delete files, invent backup status, override protected locations or widen a previously approved rule.
 
-## MVP milestones
+## Roadmap
 
-### M1 — read-only adviser (implemented in this prototype)
+### M1 — storage adviser (implemented in 0.1.0)
 
-- Native macOS window and menu-bar presence.
-- Capacity and Time Machine exclusion checks.
-- Local snapshot detection.
-- Known-category detection for recordings, installers, VMs, caches and app-managed AI models.
-- Evidence cards and selection-based cleanup plan.
+- Browse storage, compare folder sizes and scan from the menu bar.
+- Check capacity, local snapshots and the Hub Time Machine exclusion.
+- Identify recordings, installers, VMs, caches and managed models.
+- Explain risk through browser indicators, the inspector, text previews and optional offline associations.
 
-### M2 — verified executor
+### M2 — reviewed cleanup and verified relocation (in progress)
 
-- SQLite transaction journal.
-- Explicit approval screen immediately before execution.
-- Copy, byte-compare, then remove source.
-- Recoverable quarantine with expiry instead of immediate deletion.
-- VM running-state checks and UTM re-registration.
-- Post-action capacity and snapshot reconciliation.
-- Interruption recovery and resumable copies.
+**Available today** — Review paths before moving eligible items to Trash or deleting them permanently. Both actions recheck identity and modification time. Folder checks also compare descendant metadata and allocated size, and block incomplete or critical results. Permanent deletion has no rollback.
 
-### M3 — recurring scans
+**Next, in priority order**
+
+1. [ ] Recheck the selection when review opens and immediately before removal. Detect open files and open descendants, skip busy items and explain incomplete checks. Test close-and-retry and denied access in both modes.
+2. [ ] Add a SQLite journal and recoverable quarantine with an explicit expiry. Test restoring an item after relaunch and handling a conflicting destination.
+3. [ ] Implement resumable relocation. Check capacity and backup coverage, compare copied bytes before removing the source and reconcile free space and snapshots afterwards. Test interruption and a failed comparison.
+4. [ ] Support VM relocation only after verifying shutdown and testing UTM re-registration.
+
+See the [File Guide plan](FILE_GUIDE_PLAN.md) for active-use checks, app attribution and document provenance. Keep caches under review until regeneration is documented.
+
+### M3 — recurring scans (planned)
 
 - Scheduled read-only scans.
 - Notification only when a meaningful threshold is crossed.
@@ -62,7 +64,8 @@ AI may rank candidates, translate evidence into plain English and identify unusu
 
 | Class | Default treatment | Examples |
 |---|---|---|
-| Regenerable | Low-risk proposal | package and benchmark caches |
+| Regenerable | Low-risk proposal | Finder layout metadata |
+| Cache | Review | pip, Homebrew and Blender Benchmark |
 | Movable | Review and verified relocation | recordings and stopped VMs |
 | Downloaded artifact | Review | DMG, PKG and large archives |
 | App-managed | Protected | DiffusionBee and embedded app models |
@@ -71,7 +74,7 @@ AI may rank candidates, translate evidence into plain English and identify unusu
 ## Success measures
 
 - Zero unapproved destructive actions.
-- Zero source removals without successful byte verification.
+- Zero relocation source removals without successful byte verification.
 - Accurate before/after free-space reconciliation.
 - Median approved recovery above 10 GB.
 - Fewer than one false low-risk classification per 1,000 candidates.

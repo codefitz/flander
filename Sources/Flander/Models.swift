@@ -56,6 +56,7 @@ struct CleanupCandidate: Identifiable, Hashable, Sendable {
     let recommendation: String
     let evidence: String
     private(set) var selectable: Bool
+    private var folderFingerprint: Int?
     private let device: UInt64?
     private let fileID: UInt64?
 
@@ -123,6 +124,7 @@ struct CleanupCandidate: Identifiable, Hashable, Sendable {
     }
 
     mutating func apply(_ summary: FolderSizes.Summary) {
+        folderFingerprint = summary.fingerprint
         size = summary.size
         indicator = summary.indicator
         awaitingSize = false
@@ -140,7 +142,8 @@ struct CleanupCandidate: Identifiable, Hashable, Sendable {
         }
         if kind == .cache || kind == .folder {
             let current = try FolderSizes.inspect(url)
-            guard !current.incomplete, current.indicator != .critical, current.indicator == indicator,
+            guard current.fingerprint == folderFingerprint, current.size == size,
+                  !current.incomplete, current.indicator != .critical, current.indicator == indicator,
                   FileGuide.builtin.lookup(url, folder: true)?.indicator != .critical else {
                 throw CocoaError(.fileWriteNoPermission, userInfo: [
                     NSLocalizedDescriptionKey: "Changed, protected or unreadable contents. Refresh and inspect the folder."

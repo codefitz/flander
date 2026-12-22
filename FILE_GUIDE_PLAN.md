@@ -1,6 +1,6 @@
 # Flander file identification and cleanup plan
 
-Progress as of 14 December 2026. The browser and scanner share File Guide lookups. The order below prioritises evidence that changes a cleanup decision.
+Implementation details for the [product roadmap](PRODUCT_SPEC.md#roadmap). The browser and scanner share File Guide lookups. The order below prioritises evidence that changes a cleanup decision.
 
 ## Browser indicators (implemented)
 
@@ -23,11 +23,11 @@ For example, a PDF might say “Created with Word · Downloaded by Safari · Ope
 
 ### 1. Known names and paths
 
-Implemented the structured lookup, expanded built-in rules, hover text, single-item inspector, shared type and owner for multiple items, and cleanup review guidance. The three cache locations now require Review. Folder measurements include hidden and package contents, skip symlinks and stop at mount boundaries. Removal rechecks the highest indicator and blocks incomplete or protected folders. Individual descendant changes can still go undetected.
+Implemented the structured lookup, expanded built-in rules, hover text, single-item inspector, shared type and owner for multiple items, and cleanup review guidance. The three cache locations now require Review. Folder measurements include hidden and package contents, skip symlinks and stop at mount boundaries. Removal rechecks the highest indicator and blocks incomplete or protected folders. Both removal modes compare the measured size and a process-local fingerprint of descendant paths, identities, modes, sizes and change times. This cannot guarantee unchanged bytes or prevent changes after inspection.
 
 Remaining work includes evidence for any future low-risk cache classification, richer source details and fresh checks when opening review.
 
-- Refactor FileGuide.tooltip into a lookup returning purpose, removal effect, source and expected item kind. Render that result in ContentView and reuse it in StorageScanner. Never infer a decision by parsing tooltip prose.
+- Show the source and expected item kind from the shared lookup. Keep decisions independent of tooltip prose.
 - Match exact home-relative paths and file/folder kinds first. Keep the optional XDG Ninja import for associations. Treat suffix guesses as tentative. Ignore ambiguous matches and never translate upstream relocation advice into deletion advice.
 - Expand reviewed rules first for credentials, shell profiles, local databases, mail, photos, backups, developer caches and package stores. Distinguish a tool’s disposable subfolder from a mixed parent such as ~/.gradle. Document how to regenerate each low-risk entry and what requires a network connection.
 - Test offline and with the catalogue installed. Cover renamed copies, wrong kinds, external volumes, hidden descendants and same names in unrelated directories.
