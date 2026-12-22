@@ -33,7 +33,7 @@ The script creates `Flander.app` and `Flander-0.1.0.zip`. The app is ad hoc sign
 
 1. **Scan now** checks disk capacity, local Time Machine snapshots and selected locations for large recordings, installers, caches, virtual machines and local AI models.
 2. **Browse Home** or **Choose Folder…** opens the file browser. Sort by size, name, type or modification date. Filter by owner, size or extension, and enable **Show Hidden** for dotfiles.
-3. Switch to **Pie chart** to see the measured size of visible items. Group slices by item, file type or owner, and select a slice or its legend entry to drill into a group or folder. The chart reflects the current browser filters; unmeasured and zero-size items remain available in the list below.
+3. Switch to **Pie chart** or **Treemap** to see the measured size of visible items. Drag the divider below the chart to resize it. Group slices by item, file type or owner, and select a slice or its legend entry to drill into a group or folder. The chart reflects the current browser filters; unmeasured and zero-size items remain available in the list below.
 4. **Hover over a name** to see what a recognised item does and what removing it could change. Use **Reveal** to inspect it in Finder.
 5. **Review the selection** and check every path. Prefer **Move to Trash**. **Delete Permanently** bypasses the Trash and cannot be undone.
 

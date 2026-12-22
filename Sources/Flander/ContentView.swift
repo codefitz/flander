@@ -241,6 +241,7 @@ struct ContentView: View {
                 Picker("View", selection: $browserView) {
                     Label("List", systemImage: "list.bullet").tag(BrowserViewMode.list)
                     Label("Pie chart", systemImage: "chart.pie").tag(BrowserViewMode.pie)
+                    Label("Treemap", systemImage: "rectangle.split.3x3").tag(BrowserViewMode.treemap)
                 }
                 .pickerStyle(.segmented)
                 .fixedSize()
@@ -278,7 +279,7 @@ struct ContentView: View {
                         .disabled(model.downloadingGuide)
                 }.font(.callout).padding(.horizontal).padding(.bottom, 8)
             }
-            if browserView == .pie {
+            if browserView != .list {
                 VSplitView {
                     pieChart.frame(minHeight: 180, idealHeight: 300, maxHeight: .infinity)
                     browserList(directory, largest: largest).frame(minHeight: 100)
@@ -386,7 +387,7 @@ struct ContentView: View {
             }
     }
 
-    private enum BrowserViewMode { case list, pie }
+    private enum BrowserViewMode { case list, pie, treemap }
     private enum PieGrouping: String, CaseIterable {
         case item = "Item", type = "File type", owner = "Owner"
 
@@ -407,7 +408,7 @@ struct ContentView: View {
     }
 
     private var pieEntries: [CleanupCandidate] {
-        guard browserView == .pie, let pieGroup else { return model.entries }
+        guard browserView != .list, let pieGroup else { return model.entries }
         return model.entries.filter { pieGrouping.key($0) == pieGroup }
     }
 
@@ -437,6 +438,74 @@ struct ContentView: View {
         return colors[index % colors.count]
     }
 
+    private struct TreemapTile: Identifiable {
+        let index: Int
+        let frame: CGRect
+        var id: Int { index }
+    }
+
+    private func treemapTiles(_ slices: [PieSlice], in bounds: CGRect) -> [TreemapTile] {
+        let indices = slices.indices.sorted { slices[$0].size > slices[$1].size }
+        var tiles: [TreemapTile] = []
+        func divide(_ items: ArraySlice<Int>, _ rect: CGRect, _ total: Double) {
+            guard let first = items.first, total > 0 else { return }
+            if items.count == 1 {
+                tiles.append(TreemapTile(index: first, frame: rect))
+                return
+            }
+            var split = items.startIndex
+            var firstTotal = 0.0
+            while split < items.index(before: items.endIndex) {
+                let next = slices[items[split]].size
+                if firstTotal > 0 && abs(total / 2 - firstTotal) <= abs(total / 2 - firstTotal - next) { break }
+                firstTotal += next
+                split = items.index(after: split)
+            }
+            let fraction = CGFloat(firstTotal / total)
+            if rect.width >= rect.height {
+                let width = rect.width * fraction
+                divide(items[..<split], CGRect(x: rect.minX, y: rect.minY, width: width, height: rect.height), firstTotal)
+                divide(items[split...], CGRect(x: rect.minX + width, y: rect.minY, width: rect.width - width, height: rect.height), total - firstTotal)
+            } else {
+                let height = rect.height * fraction
+                divide(items[..<split], CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: height), firstTotal)
+                divide(items[split...], CGRect(x: rect.minX, y: rect.minY + height, width: rect.width, height: rect.height - height), total - firstTotal)
+            }
+        }
+        divide(indices[...], bounds, slices.reduce(0) { $0 + $1.size })
+        return tiles
+    }
+
+    private func treemap(_ slices: [PieSlice]) -> some View {
+        GeometryReader { geometry in
+            let side = min(geometry.size.width, geometry.size.height)
+            let tiles = treemapTiles(slices, in: CGRect(x: 0, y: 0, width: side, height: side))
+            ZStack(alignment: .topLeading) {
+                ForEach(tiles) { tile in
+                    let slice = slices[tile.index]
+                    Button { openSlice(slice) } label: {
+                        ZStack {
+                            Rectangle().fill(pieColor(tile.index))
+                            if tile.frame.width > 65 && tile.frame.height > 28 {
+                                Text(slice.name).font(.caption).lineLimit(2)
+                                    .foregroundStyle(.white).padding(4)
+                            }
+                        }
+                        .frame(width: max(0, tile.frame.width - 1), height: max(0, tile.frame.height - 1))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .position(x: tile.frame.midX, y: tile.frame.midY)
+                    .help("\(slice.name) · \(ByteCount.string(Int64(slice.size)))")
+                    .accessibilityLabel("\(slice.name), \(ByteCount.string(Int64(slice.size)))")
+                }
+            }
+            .frame(width: side, height: side)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .aspectRatio(1, contentMode: .fit)
+    }
+
     private var pieChart: some View {
         let slices = pieSlices
         return VStack(spacing: 8) {
@@ -460,6 +529,9 @@ struct ContentView: View {
                     .foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 100)
             } else {
                 HStack {
+                    if browserView == .treemap {
+                        treemap(slices)
+                    } else {
                     GeometryReader { geometry in
                         let diameter = min(geometry.size.width, geometry.size.height)
                         Chart(Array(slices.enumerated()), id: \.element.id) { index, slice in
@@ -494,6 +566,7 @@ struct ContentView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                     .aspectRatio(1, contentMode: .fit)
+                    }
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 4) {
                             ForEach(Array(slices.enumerated()), id: \.element.id) { index, slice in
@@ -509,7 +582,7 @@ struct ContentView: View {
                         }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                Text("Select a slice or name to open a folder, inspect a file, or drill into a group.")
+                Text("Select an area or name to open a folder, inspect a file, or drill into a group.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }.padding(.horizontal).padding(.vertical, 8)
