@@ -30,7 +30,7 @@ The script creates `Flander.app` and `Flander-0.1.0.zip`. The app is ad hoc sign
 3. **Hover over a name** to see what a recognised item does and what removing it could change. Use **Reveal** to inspect it in Finder.
 4. **Review the selection** and check every path. Prefer **Move to Trash**. **Delete Permanently** bypasses the Trash and cannot be undone.
 
-The menu bar shows available space and offers another way to start a scan. The current dashboard labels the internal disk “Mac Studio” and looks for an external drive at `/Volumes/Hub`. Its Time Machine exclusion check applies to that drive. Use **Choose Folder…** for other volumes.
+The menu bar shows available space and offers another way to start a scan. The dashboard shows the Mac model and startup disk name and looks for an external drive at `/Volumes/Hub`. Its Time Machine exclusion check applies to that drive. Use **Choose Folder…** for other volumes.
 
 ## File Guide
 

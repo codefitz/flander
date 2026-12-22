@@ -37,6 +37,22 @@ struct StorageScanner {
         )
     }
 
+    private static let modelName: String = {
+        let output = command("/usr/sbin/system_profiler", arguments: ["SPHardwareDataType", "-json"])
+        if let report = try? JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: [[String: Any]]],
+           let name = report["SPHardwareDataType"]?.first?["machine_name"] as? String, !name.isEmpty {
+            return name
+        }
+        return Host.current().localizedName ?? "Mac"
+    }()
+
+    private func internalVolumeName() -> String {
+        // The startup volume has the Finder name. Its Data volume supplies capacity.
+        let root = URL(fileURLWithPath: "/")
+        let drive = try? root.resourceValues(forKeys: [.volumeLocalizedNameKey]).volumeLocalizedName
+        return "\(Self.modelName) — \(drive ?? fileManager.displayName(atPath: root.path))"
+    }
+
     private func scanVolumes(warnings: inout [String]) -> [VolumeSummary] {
         let paths = ["/System/Volumes/Data", "/Volumes/Hub"]
         return paths.compactMap { path in
@@ -47,7 +63,7 @@ struct StorageScanner {
                 let free = (attributes[.systemFreeSize] as? NSNumber)?.int64Value ?? 0
                 let excluded = path == "/Volumes/Hub" ? timeMachineExclusion(path: path) : nil
                 return VolumeSummary(
-                    name: path == "/System/Volumes/Data" ? "Mac Studio" : "Hub",
+                    name: path == "/System/Volumes/Data" ? internalVolumeName() : "Hub",
                     path: path,
                     total: total,
                     free: free,
@@ -261,30 +277,31 @@ struct StorageScanner {
     }
 
     private func localSnapshots() -> [String] {
-        command("/usr/bin/tmutil", arguments: ["listlocalsnapshots", "/"])
+        Self.command("/usr/bin/tmutil", arguments: ["listlocalsnapshots", "/"])
             .split(separator: "\n")
             .map(String.init)
             .filter { $0.contains("com.apple.TimeMachine") }
     }
 
     private func timeMachineExclusion(path: String) -> Bool? {
-        let output = command("/usr/bin/tmutil", arguments: ["isexcluded", path])
+        let output = Self.command("/usr/bin/tmutil", arguments: ["isexcluded", path])
         if output.contains("[Excluded]") { return true }
         if output.contains("[Included]") { return false }
         return nil
     }
 
-    private func command(_ executable: String, arguments: [String]) -> String {
+    private static func command(_ executable: String, arguments: [String]) -> String {
         let process = Process()
         let pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
         process.standardOutput = pipe
-        process.standardError = Pipe()
+        process.standardError = FileHandle.nullDevice
         do {
             try process.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
-            return String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            return String(data: data, encoding: .utf8) ?? ""
         } catch {
             return ""
         }

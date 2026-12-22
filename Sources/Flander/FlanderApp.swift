@@ -21,7 +21,7 @@ struct FlanderApp: App {
 
         MenuBarExtra {
             if let volume = model.internalVolume {
-                Text("\(ByteCount.string(volume.free)) free on Mac Studio")
+                Text("\(ByteCount.string(volume.free)) free on \(volume.name)")
             } else {
                 Text("Flander")
             }
