@@ -1,10 +1,14 @@
 import AppKit
+import Charts
 import SwiftUI
 
 struct ContentView: View {
     @ObservedObject private var watch = FolderWatch.shared
     @State private var showingModels = false
     @State private var showingWatch = false
+    @State private var browserView = BrowserViewMode.list
+    @State private var pieGrouping = PieGrouping.item
+    @State private var pieGroup: String?
     @ObservedObject var model: AppModel
 
     @AppStorage("dismissedCaskOffer") private var dismissedCaskOffer = false
@@ -234,6 +238,12 @@ struct ContentView: View {
                             ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                 }
                 .frame(width: 120)
+                Picker("View", selection: $browserView) {
+                    Label("List", systemImage: "list.bullet").tag(BrowserViewMode.list)
+                    Label("Pie chart", systemImage: "chart.pie").tag(BrowserViewMode.pie)
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
                 Picker("Sort by", selection: $model.browserSort) {
                     ForEach(AppModel.BrowserSort.allCases, id: \.self) { order in
                         Text(order.rawValue).tag(order)
@@ -268,7 +278,30 @@ struct ContentView: View {
                         .disabled(model.downloadingGuide)
                 }.font(.callout).padding(.horizontal).padding(.bottom, 8)
             }
-            List(model.entries, selection: $model.inspectedIDs) { item in
+            if browserView == .pie {
+                VSplitView {
+                    pieChart.frame(minHeight: 180, idealHeight: 300, maxHeight: .infinity)
+                    browserList(directory, largest: largest).frame(minHeight: 100)
+                }
+            } else {
+                browserList(directory, largest: largest)
+            }
+            HStack {
+                Text("Allocated sizes are estimates. Unreadable contents and symbolic links are skipped.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                if watch.active {
+                    Button("Watching · Show activity") { showingWatch = true }
+                } else {
+                    WatchOptions(folder: directory, presented: $showingWatch).fixedSize()
+                }
+            }.padding(8)
+            selectionBar
+        }
+    }
+
+    private func browserList(_ directory: URL, largest: Int64) -> some View {
+        List(pieEntries, selection: $model.inspectedIDs) { item in
                 HStack(spacing: 12) {
                     if item.selectable {
                         Toggle(item.url.lastPathComponent, isOn: Binding(
@@ -345,23 +378,141 @@ struct ContentView: View {
                 }
             }
             .id(directory)
+            .onChange(of: directory) { _, _ in pieGroup = nil }
             .overlay {
                 if model.entries.isEmpty && !model.loadingDirectory {
                     ContentUnavailableView(model.browseError ?? (model.availableTypes.isEmpty ? "No files or folders" : "No items match the filters"), systemImage: "folder")
                 }
             }
-            HStack {
-                Text("Allocated sizes are estimates. Unreadable contents and symbolic links are skipped.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                if watch.active {
-                    Button("Watching · Show activity") { showingWatch = true }
-                } else {
-                    WatchOptions(folder: directory, presented: $showingWatch).fixedSize()
-                }
-            }.padding(8)
-            selectionBar
+    }
+
+    private enum BrowserViewMode { case list, pie }
+    private enum PieGrouping: String, CaseIterable {
+        case item = "Item", type = "File type", owner = "Owner"
+
+        func key(_ item: CleanupCandidate) -> String {
+            switch self {
+            case .item: item.id.uuidString
+            case .type: item.fileType
+            case .owner: item.owner
+            }
         }
+    }
+
+    private struct PieSlice: Identifiable {
+        let id: String
+        let name: String
+        let size: Double
+        let item: CleanupCandidate?
+    }
+
+    private var pieEntries: [CleanupCandidate] {
+        guard browserView == .pie, let pieGroup else { return model.entries }
+        return model.entries.filter { pieGrouping.key($0) == pieGroup }
+    }
+
+    private var pieSlices: [PieSlice] {
+        let entries = pieEntries.filter { !$0.awaitingSize && $0.size > 0 }
+        if pieGrouping == .item || pieGroup != nil {
+            return entries.map { PieSlice(id: $0.id.uuidString, name: $0.url.lastPathComponent,
+                                          size: Double($0.size), item: $0) }
+        }
+        let groups = Dictionary(grouping: entries, by: pieGrouping.key)
+        return groups.map { key, items in
+            PieSlice(id: key, name: key, size: items.reduce(0) { $0 + Double($1.size) }, item: nil)
+        }.sorted { $0.size == $1.size ? $0.name < $1.name : $0.size > $1.size }
+    }
+
+    private func openSlice(_ slice: PieSlice) {
+        if let item = slice.item {
+            if item.kind == .folder { model.browse(item.url) }
+            else { model.inspectedIDs = [item.id] }
+        } else {
+            pieGroup = slice.id
+        }
+    }
+
+    private func pieColor(_ index: Int) -> Color {
+        let colors: [Color] = [.blue, .orange, .green, .purple, .pink, .cyan, .yellow, .indigo, .mint, .red, .teal, .brown]
+        return colors[index % colors.count]
+    }
+
+    private var pieChart: some View {
+        let slices = pieSlices
+        return VStack(spacing: 8) {
+            HStack {
+                Picker("Group by", selection: $pieGrouping) {
+                    ForEach(PieGrouping.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.fixedSize()
+                .onChange(of: pieGrouping) { _, _ in pieGroup = nil }
+                if let pieGroup {
+                    Button("All \(pieGrouping.rawValue.lowercased())s", systemImage: "chevron.left") {
+                        self.pieGroup = nil
+                    }
+                    Text(pieGroup).font(.headline)
+                }
+                Spacer()
+                Text(model.measuring ? "Measured items so far" : "Allocated size of visible items")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if slices.isEmpty {
+                Text(model.measuring ? "Measuring items…" : "No measured, nonzero items to chart")
+                    .foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 100)
+            } else {
+                HStack {
+                    GeometryReader { geometry in
+                        let diameter = min(geometry.size.width, geometry.size.height)
+                        Chart(Array(slices.enumerated()), id: \.element.id) { index, slice in
+                            SectorMark(angle: .value("Size", slice.size), innerRadius: .ratio(0.35), angularInset: 1)
+                                .foregroundStyle(pieColor(index))
+                        }
+                        .chartLegend(.hidden)
+                        .frame(width: diameter, height: diameter)
+                        .chartOverlay { proxy in
+                            GeometryReader { chartGeometry in
+                                if let plotFrame = proxy.plotFrame {
+                                    let frame = chartGeometry[plotFrame]
+                                    let radius = min(frame.width, frame.height) / 2
+                                    Color.clear.contentShape(Rectangle())
+                                        .gesture(SpatialTapGesture().onEnded { event in
+                                            let x = event.location.x - frame.midX
+                                            let y = event.location.y - frame.midY
+                                            let distance = hypot(x, y)
+                                            guard distance <= radius, distance >= radius * 0.35 else { return }
+                                            var angle = atan2(x, -y)
+                                            if angle < 0 { angle += 2 * .pi }
+                                            let value = angle / (2 * .pi) * slices.reduce(0) { $0 + $1.size }
+                                            var sum = 0.0
+                                            for slice in slices {
+                                                sum += slice.size
+                                                if value < sum { openSlice(slice); break }
+                                            }
+                                        })
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .aspectRatio(1, contentMode: .fit)
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(slices.enumerated()), id: \.element.id) { index, slice in
+                                Button { openSlice(slice) } label: {
+                                    HStack {
+                                        Circle().fill(pieColor(index)).frame(width: 9, height: 9)
+                                        Text(slice.name).lineLimit(1).truncationMode(.middle)
+                                        Spacer()
+                                        Text(ByteCount.string(Int64(slice.size))).monospacedDigit()
+                                    }.contentShape(Rectangle())
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                Text("Select a slice or name to open a folder, inspect a file, or drill into a group.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }.padding(.horizontal).padding(.vertical, 8)
     }
 
     private var scanningView: some View {
