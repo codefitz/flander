@@ -22,6 +22,7 @@ build_release
 bin_dir=$(build_release --show-bin-path)
 mkdir -p "$staged_app/Contents/MacOS" "$staged_app/Contents/Resources"
 cp "$project_dir/Scripts/Info.plist" "$staged_app/Contents/Info.plist"
+cp "$project_dir/Sources/Flander/Resources/Flander.icns" "$staged_app/Contents/Resources/"
 cp "$bin_dir/Flander" "$staged_app/Contents/MacOS/Flander"
 chmod 755 "$staged_app/Contents/MacOS/Flander"
 xattr -cr "$staged_app"

@@ -1,6 +1,12 @@
-# Flander
+<p align="center">
+  <img src="docs/flander.png" width="128" height="128" alt="Flander, a grinning orange flounder with one buck tooth">
+</p>
+<h1 align="center">Flander</h1>
+<p align="center"><strong>Fish out the big files. Know what to keep.</strong></p>
 
-Flander is a native macOS disk space utility for finding large files and understanding what you might lose by removing them. Start with the storage overview, browse individual folders, then review the exact paths before moving anything to the Trash.
+Flander is a native macOS app that helps you find out what’s filling up your Mac. Track down forgotten screen recordings, old installers and oversized caches. When you spot an unfamiliar file, the built-in File Guide can explain what it does and what you might lose if you delete it.
+
+Scans are read-only. You choose what goes in the Trash and review every path first.
 
 **Status** · 0.1.0 prototype · macOS 14 or later · SwiftUI · [MIT licence](LICENSE)
 

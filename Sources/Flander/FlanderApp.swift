@@ -6,6 +6,15 @@ struct FlanderApp: App {
     @ObservedObject private var watch = FolderWatch.shared
     @StateObject private var model = AppModel()
 
+    init() {
+        // SwiftPM launches the executable without the packaged app's Info.plist.
+        if Bundle.main.bundleURL.pathExtension != "app",
+           let url = Bundle.module.url(forResource: "Flander", withExtension: "icns"),
+           let icon = NSImage(contentsOf: url) {
+            NSApplication.shared.applicationIconImage = icon
+        }
+    }
+
     var body: some Scene {
         WindowGroup("Flander") {
             ContentView(model: model)

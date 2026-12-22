@@ -9,6 +9,6 @@ let package = Package(
         .executable(name: "Flander", targets: ["Flander"])
     ],
     targets: [
-        .executableTarget(name: "Flander")
+        .executableTarget(name: "Flander", resources: [.copy("Resources/Flander.icns")])
     ]
 )
