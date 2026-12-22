@@ -177,6 +177,7 @@ struct StorageScanner {
         (path: "VirtualBox VMs", ext: "")
     ]
     private static let modelPaths = [
+        "Library/Application Support/Flander/Models",
         ".diffusionbee",
         "Library/Application Support/Off Grid AI Desktop/models",
         "Library/Application Support/app.cotypist.Cotypist/Models"

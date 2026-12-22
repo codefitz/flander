@@ -1,8 +1,13 @@
 import SwiftUI
 
 struct ContentView: View {
+    @ObservedObject private var watch = FolderWatch.shared
+    @State private var showingModels = false
+    @State private var showingWatch = false
     @ObservedObject var model: AppModel
 
+    @AppStorage("dismissedCaskOffer") private var dismissedCaskOffer = false
+    @AppStorage("monthlyCaskUpdates") private var monthlyCaskUpdates = false
     @AppStorage("dismissedGuideOffer") private var dismissedGuideOffer = false
     @SceneStorage("showingFileGuide") private var showingGuide = false
 
@@ -24,6 +29,8 @@ struct ContentView: View {
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .sheet(isPresented: $showingModels) { AskModelView(item: nil, guide: model.guide) }
+        .sheet(isPresented: $showingWatch) { WatchReport(watch: watch) }
         .sheet(isPresented: $model.showingPlan) {
             CleanupPlanView(model: model)
                 .interactiveDismissDisabled(model.isCleaning)
@@ -57,35 +64,50 @@ struct ContentView: View {
                 Text("Scanning…")
                     .foregroundStyle(.secondary)
             }
+            Button(watch.active ? "Watching" : "Folder watch", systemImage: watch.active ? "eye.fill" : "eye") {
+                showingWatch = true
+            }
+            .labelStyle(.iconOnly)
+            .help(watch.active ? "Watching folder · Show activity" : "Folder watch and saved reports")
             Button("File Guide", systemImage: "book") { showingGuide = true }
                 .labelStyle(.iconOnly)
                 .help("File Guide")
                 .popover(isPresented: $showingGuide) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("File Guide").font(.headline)
-                        Text("Hover over a name to see what a recognised item does and what removing it could change.")
-                        ForEach([FileGuide.Indicator.reproducible, .settings, .personal, .critical], id: \.self) { indicator in
-                            HStack {
-                                Circle().fill(indicator.color).frame(width: 8, height: 8)
-                                Text(indicator.explanation)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("File Guide").font(.headline)
+                            Text("Hover over a name to see what a recognised item does and what removing it could change.")
+                            ForEach([FileGuide.Indicator.reproducible, .settings, .personal, .critical], id: \.self) { indicator in
+                                HStack {
+                                    Circle().fill(indicator.color).frame(width: 8, height: 8)
+                                    Text(indicator.explanation)
+                                }
                             }
-                        }
-                        Text("Folders show the highest priority found inside, including hidden files. Unidentified files have no dot. Always review the contents before deleting a folder.")
-                            .font(.caption)
-                        if model.guide.apps.isEmpty {
-                            Text("Built-in explanations work offline. Optionally download extra hidden file associations from GitHub. No filenames are sent. Only mappings and the licence are kept.")
-                            downloadButton
-                        } else {
-                            Text("XDG Ninja · \(model.guide.apps.count) home folder mappings")
-                            ScrollView { Text(model.guide.licence).font(.caption).textSelection(.enabled) }
-                                .frame(height: 140)
-                            Button("Remove downloaded mappings") {
-                                dismissedGuideOffer = true
-                                model.removeGuide()
+                            Text("Folders show the highest priority found inside, including hidden files. Unidentified files have no dot. Always review the contents before deleting a folder.")
+                                .font(.caption)
+                            Divider()
+                            Button("Manage local AI models…", systemImage: "cpu") {
+                                showingGuide = false
+                                showingModels = true
                             }
-                        }
-                        Link("XDG Ninja on GitHub", destination: URL(string: "https://github.com/b3nj5m1n/xdg-ninja")!)
-                    }.padding().frame(width: 340)
+                            Divider()
+                            caskControls
+                            Divider()
+                            if model.guide.apps.isEmpty {
+                                Text("Built-in explanations work offline. Optionally download extra hidden file associations from GitHub. No filenames are sent. Only mappings and the licence are kept.")
+                                downloadButton
+                            } else {
+                                Text("XDG Ninja · \(model.guide.apps.count) home folder mappings")
+                                ScrollView { Text(model.guide.licence).font(.caption).textSelection(.enabled) }
+                                    .frame(height: 140)
+                                Button("Remove XDG Ninja mappings") {
+                                    dismissedGuideOffer = true
+                                    model.removeGuide()
+                                }
+                            }
+                            Link("XDG Ninja on GitHub", destination: URL(string: "https://github.com/b3nj5m1n/xdg-ninja")!)
+                        }.padding()
+                    }.frame(width: 380, height: 540)
                 }
                 .alert("Couldn’t load XDG Ninja", isPresented: Binding(
                     get: { model.guideError != nil },
@@ -108,6 +130,46 @@ struct ContentView: View {
             .disabled(model.isScanning)
         }
         .padding(20)
+    }
+
+    private var caskButton: some View {
+        Button(model.guide.homebrew == nil ? "Download Homebrew catalogue" : "Update now") {
+            Task { await model.downloadCasks() }
+        }.disabled(model.loadingCasks || !model.checkedCasks)
+    }
+
+    private var caskControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Link("Homebrew Cask", destination: URL(string: "https://formulae.brew.sh/docs/api/")!)
+                .font(.headline)
+            if let catalogue = model.guide.homebrew {
+                Text("\(catalogue.appCount) apps · \(catalogue.paths.count) paths")
+                Text((catalogue.local ? "Local Homebrew cache" : "Downloaded") + " · " + catalogue.date.formatted())
+                    .foregroundStyle(.secondary).font(.caption)
+                Toggle("Check for updates every 30 days at launch", isOn: $monthlyCaskUpdates)
+            } else {
+                Text("Recognise more app folders offline. No Homebrew installation is needed.")
+            }
+            Text("No personal paths are sent. Matches suggest an association only. Removing the catalogue also disables automatic imports.")
+                .font(.caption)
+            if model.loadingCasks {
+                ProgressView("Loading catalogue…").controlSize(.small)
+            } else {
+                VStack(alignment: .leading) {
+                    caskButton
+                    if model.guide.homebrew == nil {
+                        Button("Check local cache") { Task { await model.prepareCasks(retry: true) } }
+                            .disabled(!model.checkedCasks)
+                    } else {
+                        Button("Remove") {
+                            dismissedCaskOffer = true
+                            model.removeCasks()
+                        }
+                    }
+                }
+            }
+            if let error = model.caskError { Text(error).foregroundStyle(.red).font(.caption) }
+        }
     }
 
     private var downloadButton: some View {
@@ -185,7 +247,18 @@ struct ContentView: View {
                 }
             }
             .padding()
-            if !dismissedGuideOffer && model.guide.apps.isEmpty {
+            if model.checkedCasks && model.guide.homebrew == nil && !dismissedCaskOffer {
+                HStack {
+                    Text(model.caskError == nil ? "Identify more app folders locally. No filenames are uploaded." : "Catalogue unavailable. Open File Guide for details.")
+                    Spacer()
+                    if model.loadingCasks {
+                        ProgressView("Downloading…").controlSize(.small)
+                    } else {
+                        caskButton
+                        Button("Not now") { dismissedCaskOffer = true }
+                    }
+                }.font(.callout).padding(.horizontal).padding(.bottom, 8)
+            } else if !dismissedGuideOffer && model.guide.apps.isEmpty && model.checkedCasks {
                 HStack {
                     Text("Hover for file explanations. Add more app matches from GitHub?")
                     Spacer()
@@ -251,6 +324,12 @@ struct ContentView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .padding(.vertical, 4)
+                .contextMenu {
+                    if item.kind == .folder {
+                        WatchOptions(folder: item.url, presented: $showingWatch)
+                    }
+                    Button("Reveal in Finder") { model.reveal(item) }
+                }
             }
             .id(directory)
             .overlay {
@@ -258,8 +337,16 @@ struct ContentView: View {
                     ContentUnavailableView(model.browseError ?? (model.availableTypes.isEmpty ? "No files or folders" : "No items match the filters"), systemImage: "folder")
                 }
             }
-            Text("Allocated sizes are estimates. Unreadable contents and symbolic links are skipped.")
-                .font(.caption).foregroundStyle(.secondary).padding(8)
+            HStack {
+                Text("Allocated sizes are estimates. Unreadable contents and symbolic links are skipped.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                if watch.active {
+                    Button("Watching · Show activity") { showingWatch = true }
+                } else {
+                    WatchOptions(folder: directory, presented: $showingWatch).fixedSize()
+                }
+            }.padding(8)
             selectionBar
         }
     }
@@ -421,6 +508,12 @@ private extension CleanupCandidate {
 }
 
 private struct FileInspector: View {
+    @State private var question: CleanupCandidate?
+    @ObservedObject private var watch = FolderWatch.shared
+    @State private var inspectID: UUID?
+    @State private var details: (id: UUID, clues: [String])?
+    @State private var attribution: (id: UUID, clues: [String], layers: [AppClues.Layer])?
+
     let items: [CleanupCandidate]
     @ObservedObject var model: AppModel
 
@@ -435,12 +528,14 @@ private struct FileInspector: View {
                 }
                 if let item = items.first {
                     if items.count == 1 {
+                        let structural = attribution?.id == item.id ? attribution?.layers.compactMap(\.finding).first : nil
+                        let finding = model.guide.lookup(item.url, folder: item.kind == .folder) ?? structural
                         Label(item.url.lastPathComponent, systemImage: item.kind.symbol).font(.title3.bold())
                         HStack(alignment: .firstTextBaseline, spacing: 7) {
                             Circle().fill(item.indicator == .unknown ? Color.secondary : item.indicator.color)
                                 .frame(width: 9, height: 9)
                             Text(item.awaitingSize ? "Checking contents…" :
-                                    item.indicator == .unknown ? "Unidentified" : item.indicatorLabel)
+                                    item.indicator == .unknown ? (finding == nil ? "Unidentified" : "Risk unknown") : item.indicatorLabel)
                                 .font(.callout)
                         }
                         if let preview = model.preview, preview.id == item.id {
@@ -457,12 +552,37 @@ private struct FileInspector: View {
                                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
                             }
                         }
-                        let finding = model.guide.lookup(item.url, folder: item.kind == .folder)
+                        Button("Ask LLM", systemImage: "cpu") { question = item }
+                            .help("Use local AI to interpret the path and available app clues")
                         field("Purpose", finding?.purpose ?? "Unknown")
                         field("If removed", finding?.effect ?? "You could lose unique data.")
                         field(item.risk.rawValue, item.advice)
                         if let finding { field("Source", finding.source) }
                         Divider()
+                        if let attribution, attribution.id == item.id {
+                            ForEach(attribution.layers.indices, id: \.self) { index in
+                                let layer = attribution.layers[index]
+                                VStack(alignment: .leading, spacing: 3) {
+                                    field(layer.role, layer.name)
+                                    Text(layer.evidence).font(.caption).foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            if !attribution.clues.isEmpty { field("App clues", attribution.clues.joined(separator: "\n")) }
+                        }
+                        if let summary = watch.history.first(where: { $0.folder == item.url.path }) {
+                            field("Observed in this folder · " + summary.date.formatted(), summary.names.joined(separator: ", "))
+                        }
+                        if item.kind == .file && item.indicator != .critical {
+                            if let details, details.id == item.id {
+                                field("Document details", details.clues.joined(separator: "\n"))
+                                Text("A viewer or export tool may differ from the original creator.").font(.caption)
+                            } else if inspectID == item.id {
+                                ProgressView("Inspecting…")
+                            } else {
+                                Button("Inspect document details") { inspectID = item.id }
+                            }
+                        }
                         field("Location", item.url.path)
                         if !item.awaitingSize { field("Allocated size", ByteCount.string(item.size)) }
                         if let date = item.modified { field("Modified", date.formatted()) }
@@ -473,6 +593,21 @@ private struct FileInspector: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding().textSelection(.enabled)
+        }
+        .sheet(item: $question) { item in AskModelView(item: item, guide: model.guide) }
+        .onChange(of: items.map(\.id)) { inspectID = nil; details = nil }
+        .task(id: inspectID) {
+            guard let inspectID, let item = items.first, inspectID == item.id else { return }
+            let result = await Task.detached(priority: .utility) { AppClues.inspect(item) }.value
+            if !Task.isCancelled { details = (item.id, result) }
+        }
+        .task(id: items.count == 1 ? items.first?.id : nil) {
+            guard items.count == 1, let item = items.first else { return }
+            let (clues, layers) = await Task.detached(priority: .utility) {
+                let folder = item.kind == .folder || item.kind == .cache
+                return (AppClues.lookup(item.url, folder: folder), AppClues.layers(item.url, folder: folder))
+            }.value
+            if !Task.isCancelled { attribution = (item.id, clues, layers) }
         }
         .task(id: model.showingInspector && items.count == 1 ? items.first?.id : nil) {
             guard model.showingInspector, items.count == 1, let item = items.first,
@@ -609,6 +744,7 @@ private struct CandidateCard: View {
 private struct CleanupPlanView: View {
     @ObservedObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @State private var attempt = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -633,6 +769,27 @@ private struct CleanupPlanView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background((model.permanent ? Color.red : .blue).opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
 
+            HStack {
+                if let usage = model.usage {
+                    VStack(alignment: .leading) {
+                        Text("Open files checked at \(usage.checked.formatted(date: .omitted, time: .standard))")
+                        switch usage.visibility {
+                        case .unavailable:
+                            Text("Check unavailable. Retry before cleanup.").foregroundStyle(.red)
+                        case .partial:
+                            Toggle("Some results are missing. Continue with visible results only.", isOn: $model.acceptPartial)
+                        case .observed:
+                            Text("Only visible processes are checked. Close relevant apps first.").foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Button("Recheck") { attempt += 1 }.disabled(model.isCleaning)
+                } else {
+                    ProgressView("Checking open files…")
+                }
+            }
+            .font(.callout)
+
             List(model.selectedCandidates) { candidate in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
@@ -641,6 +798,13 @@ private struct CleanupPlanView: View {
                         Spacer()
                         Text(ByteCount.string(candidate.size))
                             .monospacedDigit()
+                    }
+                    if let usage = model.usage, usage.visibility != .unavailable {
+                        if let names = usage.names(candidate) {
+                            Label("Will skip · In use by " + names, systemImage: "pause.circle").foregroundStyle(.orange)
+                        } else {
+                            Text("No open handles observed").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     Text(candidate.guideText(model.guide))
                         .font(.callout)
@@ -660,9 +824,11 @@ private struct CleanupPlanView: View {
                     Button(model.permanent ? "Delete Permanently" : "Move to Trash", role: .destructive) { model.removeSelection() }
                         .buttonStyle(.borderedProminent)
                         .tint(.red)
+                        .disabled(!model.canRemove)
                 }
             }
         }
+        .task(id: attempt) { await model.checkUsage() }
         .padding(22)
         .frame(minWidth: 680, minHeight: 480)
     }

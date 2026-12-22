@@ -3,12 +3,14 @@ import SwiftUI
 
 @main
 struct FlanderApp: App {
+    @ObservedObject private var watch = FolderWatch.shared
     @StateObject private var model = AppModel()
 
     var body: some Scene {
         WindowGroup("Flander") {
             ContentView(model: model)
                 .frame(minWidth: 820, minHeight: 620)
+                .task { await model.prepareCasks() }
                 .task {
                     if model.report.scannedAt == .distantPast {
                         model.scan()
@@ -24,6 +26,11 @@ struct FlanderApp: App {
                 Text("Flander")
             }
             Divider()
+            if watch.active {
+                Text("Watching " + (watch.folder?.lastPathComponent ?? "folder"))
+                Button("Stop watching") { watch.stop() }
+                Divider()
+            }
             Button("Scan now") { model.scan() }
                 .disabled(model.isScanning)
             Button("Open Flander") {
@@ -35,7 +42,7 @@ struct FlanderApp: App {
             Divider()
             Button("Quit") { NSApp.terminate(nil) }
         } label: {
-            Label("Flander", systemImage: "externaldrive.fill.badge.checkmark")
+            Label("Flander", systemImage: watch.active ? "eye.fill" : "externaldrive.fill.badge.checkmark")
         }
     }
 }

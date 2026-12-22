@@ -57,8 +57,8 @@ struct CleanupCandidate: Identifiable, Hashable, Sendable {
     let evidence: String
     private(set) var selectable: Bool
     private var folderFingerprint: Int?
-    private let device: UInt64?
-    private let fileID: UInt64?
+    let device: UInt64?
+    let fileID: UInt64?
 
     init(
         id: UUID = UUID(),
@@ -92,6 +92,7 @@ struct CleanupCandidate: Identifiable, Hashable, Sendable {
     func textPreview() async -> String? {
         let name = url.lastPathComponent.lowercased()
         guard kind == .file, indicator != .critical, !Task.isCancelled,
+              !["pipx_metadata.json", "uv-receipt.toml", "nuget.config"].contains(name),
               !name.hasPrefix(".env"), !["pem", "key", "p12"].contains(url.pathExtension.lowercased()),
               !url.pathComponents.contains(where: { [".ssh", ".gnupg", ".aws", "Keychains"].contains($0) }),
               let device, let fileID else { return nil }

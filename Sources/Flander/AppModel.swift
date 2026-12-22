@@ -15,7 +15,7 @@ final class AppModel: ObservableObject {
         do {
             let result = try await FileGuide.download()
             UserDefaults.standard.set(try JSONEncoder().encode(result), forKey: FileGuide.key)
-            guide = result
+            guide = FileGuide(apps: result.apps, licence: result.licence, homebrew: guide.homebrew)
         } catch {
             guideError = error.localizedDescription
         }
@@ -23,7 +23,69 @@ final class AppModel: ObservableObject {
 
     func removeGuide() {
         UserDefaults.standard.removeObject(forKey: FileGuide.key)
-        guide = .builtin
+        guide = FileGuide(apps: [:], licence: "", homebrew: guide.homebrew)
+    }
+
+    @Published private(set) var loadingCasks = false
+    @Published private(set) var caskError: String?
+    @Published private(set) var checkedCasks = false
+    private var startedCasks = false
+
+    func prepareCasks(retry: Bool = false) async {
+        guard !loadingCasks, !startedCasks || retry else { return }
+        startedCasks = true
+        let defaults = UserDefaults.standard
+        if retry { defaults.removeObject(forKey: "disableCaskImport") }
+        let disabled = defaults.bool(forKey: "disableCaskImport")
+        let custom = ProcessInfo.processInfo.environment["HOMEBREW_CACHE"]
+        let cache = custom.map { URL(fileURLWithPath: $0) } ?? URL.cachesDirectory.appending(path: "Homebrew")
+        if !disabled {
+            loadingCasks = true
+            let (result, error) = await Task.detached(priority: .utility) { () -> (HomebrewCatalogue?, String?) in
+                let saved = HomebrewCatalogue.load()
+                if let local = HomebrewCatalogue.cached(newerThan: saved?.date ?? .distantPast, cache: cache) {
+                    do { try local.save(); return (local, nil) }
+                    catch { return (saved, error.localizedDescription) }
+                }
+                return (saved, nil)
+            }.value
+            guide.homebrew = result
+            caskError = error ?? (retry && result == nil ? "No compatible Homebrew cache found. Automatic local detection is enabled." : nil)
+            loadingCasks = false
+        }
+        checkedCasks = true
+        if defaults.bool(forKey: "monthlyCaskUpdates"), let last = guide.homebrew?.date,
+           Date().timeIntervalSince(last) >= 30 * 86400 {
+            await downloadCasks()
+        }
+    }
+
+    func downloadCasks() async {
+        guard checkedCasks, !loadingCasks else { return }
+        loadingCasks = true
+        caskError = nil
+        defer { loadingCasks = false }
+        do {
+            let result = try await HomebrewCatalogue.download()
+            try await Task.detached { try result.save() }.value
+            UserDefaults.standard.removeObject(forKey: "disableCaskImport")
+            guide.homebrew = result
+        } catch {
+            caskError = error.localizedDescription
+        }
+    }
+
+    func removeCasks() {
+        guard !loadingCasks else { return }
+        do {
+            if FileManager.default.fileExists(atPath: HomebrewCatalogue.file.path) {
+                try FileManager.default.removeItem(at: HomebrewCatalogue.file)
+            }
+            UserDefaults.standard.set(true, forKey: "disableCaskImport")
+            UserDefaults.standard.set(false, forKey: "monthlyCaskUpdates")
+            guide.homebrew = nil
+            caskError = nil
+        } catch { caskError = error.localizedDescription }
     }
 
     @Published private(set) var report = ScanReport.empty
@@ -276,20 +338,46 @@ final class AppModel: ObservableObject {
 
     func review(permanently: Bool) {
         guard canReview else { return }
+        usage = nil
+        acceptPartial = false
         permanent = permanently
         showingPlan = true
+    }
+
+    @Published private(set) var usage: OpenFiles?
+    @Published var acceptPartial = false
+
+    func checkUsage() async {
+        usage = nil
+        acceptPartial = false
+        let result = await OpenFiles.check(selectedCandidates)
+        if !Task.isCancelled && showingPlan { usage = result }
+    }
+
+    var canRemove: Bool {
+        guard let usage, usage.visibility != .unavailable,
+              usage.visibility != .partial || acceptPartial else { return false }
+        return selectedCandidates.contains { usage.names($0) == nil }
     }
 
     func removeSelection() {
         let permanent = permanent
         let items = selectedCandidates
-        guard showingPlan, !isScanning, !isCleaning, !items.isEmpty else { return }
+        guard let reviewed = usage, canRemove, showingPlan, !isScanning, !isCleaning, !items.isEmpty else { return }
         isCleaning = true
         Task {
+            let fresh = await OpenFiles.check(items)
+            guard fresh.visibility != .unavailable,
+                  fresh.visibility != .partial || reviewed.visibility == .partial else {
+                usage = fresh
+                acceptPartial = false
+                isCleaning = false
+                return
+            }
             let failures = await Task.detached(priority: .userInitiated) {
                 items.compactMap { item -> String? in
                     do {
-                        try item.remove(permanently: permanent)
+                        try fresh.remove(item, reviewed: reviewed, permanently: permanent)
                         return nil
                     } catch {
                         return "\(item.url.path) — \(error.localizedDescription)"

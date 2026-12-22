@@ -2,7 +2,7 @@
 
 ## Product promise
 
-Flander gives people enough trustworthy evidence to reclaim Mac storage without gambling with their data. The prototype uses local checks and built-in explanations. Any future AI suggestions must respect the same safety rules.
+Flander gives people enough trustworthy evidence to reclaim Mac storage without gambling with their data. The prototype uses local checks and built-in explanations. Ask LLM offers local explanations on demand. Its answers cannot change cleanup decisions.
 
 ## Target user
 
@@ -45,7 +45,12 @@ AI may rank candidates, translate evidence into plain English and identify unusu
 
 **Next, in priority order**
 
-1. [ ] Recheck the selection when review opens and immediately before removal. Detect open files and open descendants, skip busy items and explain incomplete checks. Test close-and-retry and denied access in both modes.
+1. [x] Check open files and descendants at review and before applying the batch. Skip busy items in both modes and require acknowledgement for partial results.
+   - [x] Add optional on-device explanations using llama.cpp and verified Hugging Face model downloads.
+   - [x] Import Homebrew Cask path associations from local caches or an optional public download.
+   - [x] Add local storage patterns, document software tags and default viewer lookup.
+   - [x] Add user-started folder watches, visible stop controls and optional local summaries.
+   - [ ] Validate under restricted macOS privacy settings and on external volumes. Measure how often short-lived operations escape sampling.
 2. [ ] Add a SQLite journal and recoverable quarantine with an explicit expiry. Test restoring an item after relaunch and handling a conflicting destination.
 3. [ ] Implement resumable relocation. Check capacity and backup coverage, compare copied bytes before removing the source and reconcile free space and snapshots afterwards. Test interruption and a failed comparison.
 4. [ ] Support VM relocation only after verifying shutdown and testing UTM re-registration.
@@ -58,7 +63,12 @@ See the [File Guide plan](FILE_GUIDE_PLAN.md) for active-use checks, app attribu
 - Notification only when a meaningful threshold is crossed.
 - User-authored policies such as “recordings older than 14 days may be proposed for Hub relocation.”
 - Before/after history and rollback links.
-- Local model option for private explanations; cloud AI remains opt-in.
+- Keep any future cloud features opt-in.
+
+### Ask LLM follow-up (proposed)
+
+- [ ] Run the [blind path benchmark](FILE_GUIDE_PLAN.md#blind-path-benchmark) before adding further recognition rules. Compare the current Qwen 1.5B model with larger local alternatives.
+- [ ] Separate detected evidence, independent AI inference and the combined assessment. Show disagreements and keep cleanup decisions independent of model output.
 
 ## Initial classification policy
 
